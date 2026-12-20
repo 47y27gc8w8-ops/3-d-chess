@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3-D Chess — Royal Arena</title>
+  <link rel="stylesheet" href="./css/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Fullscreen Interactive 3D Board Canvas -->
+  <div id="viewport"></div>
+
+  <!-- Top Command Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-crest">♛</div>
+      <div>
+        <div class="brand-title">3-D Chess · Royal Arena</div>
+        <div class="brand-sub">Official FIDE Rules · 6 Unique Capture Animations</div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btn-showcase" class="pill-btn highlight" title="Preview all 6 unique 3D capture animations live">
+        ✦ Showcase Captures
+      </button>
+      <button id="btn-rules" class="pill-btn">Official FIDE Rules</button>
+      <button id="btn-cinematics" class="pill-btn active">Cam Zoom: On</button>
+      <button id="btn-speed" class="pill-btn">Speed: 1x</button>
+      <button id="btn-sound" class="pill-btn active">SFX: On</button>
+      <button id="btn-toggle-sidebar" class="pill-btn">Panel</button>
+    </div>
+  </header>
+
+  <!-- Cinematic Capture Callout Banner -->
+  <div id="capture-banner" class="capture-banner">
+    <div id="capture-banner-sub" class="capture-banner-sub">QUEEN CAPTURE</div>
+    <div id="capture-banner-title" class="capture-banner-title">Royal Blade Vortex</div>
+  </div>
+
+  <!-- Live 6-Piece Capture Animation Showcase Strip -->
+  <div id="showcase-bar" class="showcase-bar hidden">
+    <div class="showcase-header">
+      <span>✦ Live Capture Animation Showcase (Restores your game afterward)</span>
+      <button id="btn-close-showcase" class="close-x" title="Close">✕</button>
+    </div>
+    <div class="showcase-btns">
+      <button class="showcase-btn" data-showcase="p">♙ Pawn · Spear Lunge</button>
+      <button class="showcase-btn" data-showcase="n">♘ Knight · Meteor Slam</button>
+      <button class="showcase-btn" data-showcase="b">♗ Bishop · Orbital Smite</button>
+      <button class="showcase-btn" data-showcase="r">♖ Rook · Siege Ram</button>
+      <button class="showcase-btn" data-showcase="q">♕ Queen · Blade Vortex</button>
+      <button class="showcase-btn" data-showcase="k">♔ King · Thunderstrike</button>
+    </div>
+  </div>
+
+  <!-- Controls Hint -->
+  <div class="controls-hint">
+    Left-Click: Select & Move · Drag: Orbit 3D Camera · Scroll: Zoom
+  </div>
+
+  <!-- Right HUD Panel -->
+  <aside id="sidebar" class="sidebar">
+    <!-- Match Status & Clocks -->
+    <section class="card">
+      <div class="status-row">
+        <span id="turn-badge" class="turn-pill white">White to Move</span>
+        <span id="bot-thinking" class="thinking-pill hidden">Bot thinking…</span>
+      </div>
+      <div id="status-text" class="status-sub">vs Bot · Normal (Okay)</div>
+
+      <div id="clock-bar" class="clock-bar hidden">
+        <div class="clock-box active">
+          <span class="clock-tag">WHITE</span>
+          <span id="clock-white" class="clock-val">05:00</span>
+        </div>
+        <div class="clock-box">
+          <span class="clock-tag">BLACK</span>
+          <span id="clock-black" class="clock-val">05:00</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Mode & Bot Settings -->
+    <section class="card">
+      <div class="card-label">Game Mode</div>
+      <div class="seg-2">
+        <button class="opt-btn active" data-mode="bot">vs Bot</button>
+        <button class="opt-btn" data-mode="pvp">2 Players (1 Device)</button>
+      </div>
+
+      <!-- vs Bot Difficulty & Side -->
+      <div id="bot-settings">
+        <div class="card-label sub-row">Bot Difficulty</div>
+        <div class="diff-grid">
+          <button class="opt-btn diff-btn" data-diff="easy">
+            <span class="diff-name">Easy</span>
+            <span class="diff-desc">Really Dumb (~300)</span>
+          </button>
+          <button class="opt-btn diff-btn active" data-diff="normal">
+            <span class="diff-name">Normal</span>
+            <span class="diff-desc">Okay (~1200)</span>
+          </button>
+          <button class="opt-btn diff-btn" data-diff="hard">
+            <span class="diff-name">Hard</span>
+            <span class="diff-desc">Hard (~1950)</span>
+          </button>
+          <button class="opt-btn diff-btn" data-diff="ultra">
+            <span class="diff-name">Ultra Hard</span>
+            <span class="diff-desc">GM / IM (2650+)</span>
+          </button>
+        </div>
+
+        <div class="card-label sub-row">Play As</div>
+        <div class="seg-3">
+          <button class="opt-btn active" data-side="w">♔ White</button>
+          <button class="opt-btn" data-side="b">♚ Black</button>
+          <button class="opt-btn" data-side="random">🎲 Random</button>
+        </div>
+      </div>
+
+      <!-- 2-Player Local Settings -->
+      <div id="pvp-settings" class="hidden sub-row">
+        <label class="check-row">
+          <input id="chk-auto-flip" type="checkbox" checked />
+          <span>Auto-flip 3D camera on each turn</span>
+        </label>
+      </div>
+
+      <!-- Time Control -->
+      <div class="card-label sub-row">Chess Clock</div>
+      <div class="seg-3">
+        <button class="opt-btn active" data-clock="0+0">Unlimited</button>
+        <button class="opt-btn" data-clock="5+0">5 min</button>
+        <button class="opt-btn" data-clock="10+5">10+5</button>
+      </div>
+    </section>
+
+    <!-- Camera Presets -->
+    <section class="card">
+      <div class="card-label">3D Camera View</div>
+      <div class="seg-4">
+        <button class="opt-btn" data-cam="white">White</button>
+        <button class="opt-btn" data-cam="black">Black</button>
+        <button class="opt-btn" data-cam="iso">Iso</button>
+        <button class="opt-btn" data-cam="top">Top</button>
+      </div>
+    </section>
+
+    <!-- Captured Pieces & Material -->
+    <section class="card">
+      <div class="card-label">Captured Material</div>
+      <div class="captured-line">
+        <span class="captured-side">White:</span>
+        <span id="captured-by-white" class="captured-glyphs">—</span>
+        <span id="adv-white" class="adv-tag"></span>
+      </div>
+      <div class="captured-line">
+        <span class="captured-side">Black:</span>
+        <span id="captured-by-black" class="captured-glyphs">—</span>
+        <span id="adv-black" class="adv-tag"></span>
+      </div>
+    </section>
+
+    <!-- Move History (SAN) -->
+    <section class="card">
+      <div class="card-label">Move History (SAN)</div>
+      <div id="move-list" class="move-list">
+        <div class="empty-moves">No moves played yet. Click a piece to begin.</div>
+      </div>
+    </section>
+
+    <!-- Actions -->
+    <section class="card">
+      <div class="action-grid">
+        <button id="btn-new-game" class="opt-btn primary-btn">New Game</button>
+        <button id="btn-undo" class="opt-btn">Undo Move</button>
+        <button id="btn-offer-draw" class="opt-btn hidden">Agree Draw</button>
+        <button id="btn-resign" class="opt-btn danger-btn">Resign</button>
+      </div>
+    </section>
+  </aside>
+
+  <!-- Pawn Promotion Modal -->
+  <div id="promo-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2>Pawn Promotion</h2>
+      <p>Choose your promoted piece (FIDE Article 3.7.e):</p>
+      <div id="promo-choices" class="promo-choices"></div>
+    </div>
+  </div>
+
+  <!-- Official FIDE Rules Modal -->
+  <div id="rules-modal" class="modal-backdrop hidden">
+    <div class="modal-card rules-card">
+      <div class="rules-header">
+        <h2>Official FIDE Laws of Chess</h2>
+        <button id="btn-close-rules" class="close-x" title="Close">✕</button>
+      </div>
+      <div id="rules-body" class="rules-body">Loading RULES.md…</div>
+    </div>
+  </div>
+
+  <!-- Game Over Overlay -->
+  <div id="gameover-overlay" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 id="gameover-title">Checkmate!</h2>
+      <p id="gameover-sub">Game over.</p>
+      <div class="seg-2">
+        <button id="btn-rematch" class="opt-btn primary-btn">Play Again</button>
+        <button id="btn-dismiss-gameover" class="opt-btn">Inspect Board</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
