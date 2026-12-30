@@ -50,6 +50,11 @@ class ChessApp {
     this._wireBanner();
     this._loadRulesMarkdown();
 
+    // Start with sidebar collapsed on mobile/narrow screens so the 3D board fills the screen
+    if (window.innerWidth <= 900) {
+      this.el.sidebar.classList.add('collapsed');
+    }
+
     // Initial board sync & start
     this.startNewGame();
   }
@@ -120,20 +125,33 @@ class ChessApp {
   }
 
   _bindEvents() {
-    // Distinguish genuine click vs orbit drag on the 3D canvas
+    // Distinguish genuine tap/click vs orbit drag or multi-touch pinch on the 3D canvas
     let pointerDownPos = null;
+    let activePointers = 0;
     const canvas = this.board3d.renderer.domElement;
 
     canvas.addEventListener('pointerdown', (e) => {
-      pointerDownPos = { x: e.clientX, y: e.clientY, time: performance.now() };
+      activePointers++;
+      if (activePointers > 1 || !e.isPrimary) {
+        pointerDownPos = null;
+        return;
+      }
+      pointerDownPos = { x: e.clientX, y: e.clientY, time: performance.now(), id: e.pointerId };
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+      activePointers = Math.max(0, activePointers - 1);
+      pointerDownPos = null;
     });
 
     canvas.addEventListener('pointerup', (e) => {
-      if (!pointerDownPos) return;
+      activePointers = Math.max(0, activePointers - 1);
+      if (!pointerDownPos || pointerDownPos.id !== e.pointerId) return;
       const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
       const elapsed = performance.now() - pointerDownPos.time;
       pointerDownPos = null;
-      if (dist < 8 && elapsed < 450) {
+      const maxDist = e.pointerType === 'touch' ? 16 : 8;
+      if (dist < maxDist && elapsed < 500) {
         this._handleBoardClick(e.clientX, e.clientY);
       }
     });
@@ -212,7 +230,10 @@ class ChessApp {
     });
 
     // Game actions
-    this.el.btnNew.addEventListener('click', () => this.startNewGame());
+    this.el.btnNew.addEventListener('click', () => {
+      this.startNewGame();
+      if (window.innerWidth <= 900) this.el.sidebar.classList.add('collapsed');
+    });
     this.el.btnRematch.addEventListener('click', () => this.startNewGame());
     this.el.btnDismissGameover.addEventListener('click', () => {
       this.el.gameoverOverlay.classList.add('hidden');
@@ -400,6 +421,7 @@ class ChessApp {
           attackerMesh,
           attackerType: move.piece,
           victimMesh,
+          victimType: move.captured || victimMesh.userData.pieceType,
           victimColor,
           landingSq: move.to,
           victimSq,
@@ -535,10 +557,11 @@ class ChessApp {
   }
 
   /**
-   * Live 3D Showcase: lets the player immediately preview ANY of the 6 unique capture animations
-   * right on the center of the board, then seamlessly restores the real game state!
+   * Live 3D Showcase: lets the player immediately preview ANY of the 6 medieval piece captures
+   * or any of the 8 bespoke piece-vs-piece matchup duels, then restores the real game state!
+   * Accepts either a single piece ('p','n','b','r','q','k') or a matchup key ('b_x_n', 'q_x_q', etc.).
    */
-  async runCaptureShowcase(pieceType) {
+  async runCaptureShowcase(key) {
     if (this.isAnimating || this.inShowcase) return;
     this.bot.cancel();
     this.botThinking = false;
@@ -555,18 +578,28 @@ class ChessApp {
     }
     this.board3d.pieceMap.clear();
 
-    // Pick natural legal-looking attack squares per piece
+    // Pick natural legal-looking attack squares per piece or special matchup
     const duelConfigs = {
-      p: { from: 'd4', to: 'e5', victim: 'n' },
-      n: { from: 'c3', to: 'd5', victim: 'r' },
-      b: { from: 'b2', to: 'f6', victim: 'n' },
-      r: { from: 'd2', to: 'd6', victim: 'b' },
-      q: { from: 'b4', to: 'f4', victim: 'r' },
-      k: { from: 'd4', to: 'e5', victim: 'q' },
+      // 6 Signature Piece Captures (paired with a non-special victim so signature plays)
+      p: { from: 'd4', to: 'e5', attacker: 'p', victim: 'p' },
+      n: { from: 'c3', to: 'd5', attacker: 'n', victim: 'r' },
+      b: { from: 'b2', to: 'f6', attacker: 'b', victim: 'q' },
+      r: { from: 'd2', to: 'd6', attacker: 'r', victim: 'b' },
+      q: { from: 'b4', to: 'f4', attacker: 'q', victim: 'n' },
+      k: { from: 'd4', to: 'e5', attacker: 'k', victim: 'r' },
+      // 8 Special Matchup Duels
+      b_x_n: { from: 'b2', to: 'e5', attacker: 'b', victim: 'n' },
+      n_x_n: { from: 'c3', to: 'd5', attacker: 'n', victim: 'n' },
+      q_x_q: { from: 'c4', to: 'f4', attacker: 'q', victim: 'q' },
+      p_x_q: { from: 'd4', to: 'e5', attacker: 'p', victim: 'q' },
+      r_x_n: { from: 'd2', to: 'd6', attacker: 'r', victim: 'n' },
+      n_x_q: { from: 'c3', to: 'd5', attacker: 'n', victim: 'q' },
+      k_x_q: { from: 'd4', to: 'e5', attacker: 'k', victim: 'q' },
+      b_x_r: { from: 'b2', to: 'f6', attacker: 'b', victim: 'r' },
     };
-    const cfg = duelConfigs[pieceType] || duelConfigs.q;
+    const cfg = duelConfigs[key] || duelConfigs.q;
 
-    const attackerMesh = this.board3d.spawnPieceAt(pieceType, 'w', cfg.from);
+    const attackerMesh = this.board3d.spawnPieceAt(cfg.attacker, 'w', cfg.from);
     const victimMesh = this.board3d.spawnPieceAt(cfg.victim, 'b', cfg.to);
     this.board3d.pieceMap.delete(cfg.to);
 
@@ -575,8 +608,9 @@ class ChessApp {
 
     await this.animator.animateCapture({
       attackerMesh,
-      attackerType: pieceType,
+      attackerType: cfg.attacker,
       victimMesh,
+      victimType: cfg.victim,
       victimColor: 'b',
       landingSq: cfg.to,
       victimSq: cfg.to,

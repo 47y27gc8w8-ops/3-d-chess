@@ -22,14 +22,14 @@ export function squareToWorld(sq) {
   return new THREE.Vector3(x, BOARD_Y, z);
 }
 
-/** Generate subtle procedural marble texture on an offscreen canvas */
-function createMarbleTexture(baseHex, veinHex, accentHex, seed = 1) {
+/** Generate natural procedural wood-grain texture (oak / walnut / mahogany) */
+function createWoodTexture(baseHex, grainDarkHex, grainLightHex, seed = 1) {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 512);
 
   // Deterministic pseudo-random helper
   let s = seed * 1337;
@@ -38,34 +38,49 @@ function createMarbleTexture(baseHex, veinHex, accentHex, seed = 1) {
     return (s - 1) / 2147483646;
   };
 
-  // Soft cloudy patches
-  for (let i = 0; i < 18; i++) {
-    const gx = rand() * 256;
-    const gy = rand() * 256;
-    const gr = 30 + rand() * 90;
-    const grad = ctx.createRadialGradient(gx, gy, 2, gx, gy, gr);
-    grad.addColorStop(0, accentHex);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
+  // Subtle plank tonal bands
+  for (let i = 0; i < 24; i++) {
+    const y = rand() * 512;
+    const h = 10 + rand() * 34;
+    ctx.fillStyle = i % 2 === 0 ? grainDarkHex : grainLightHex;
+    ctx.globalAlpha = 0.14 + rand() * 0.14;
+    ctx.fillRect(0, y, 512, h);
   }
 
-  // Delicate marble veins
-  ctx.strokeStyle = veinHex;
-  for (let i = 0; i < 7; i++) {
-    ctx.lineWidth = 0.6 + rand() * 1.6;
+  // Flowing longitudinal wood grain fibers
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < 110; i++) {
+    const yBase = (i / 110) * 512 + (rand() - 0.5) * 6;
+    const amp = 1.5 + rand() * 5.5;
+    const freq = 0.008 + rand() * 0.016;
+    const phase = rand() * Math.PI * 2;
+    ctx.strokeStyle = i % 3 === 0 ? grainLightHex : grainDarkHex;
+    ctx.globalAlpha = 0.16 + rand() * 0.28;
+    ctx.lineWidth = 0.8 + rand() * 2.2;
     ctx.beginPath();
-    let x = rand() * 256;
-    let y = 0;
-    ctx.moveTo(x, y);
-    for (let step = 0; step < 12; step++) {
-      x += (rand() - 0.45) * 34;
-      y += 24;
-      ctx.lineTo(x, y);
+    for (let x = 0; x <= 512; x += 16) {
+      const y = yBase + Math.sin(x * freq + phase) * amp;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
     }
     ctx.stroke();
   }
 
+  // Subtle natural wood knots
+  for (let k = 0; k < 2; k++) {
+    const kx = 80 + rand() * 350;
+    const ky = 80 + rand() * 350;
+    for (let r = 1; r <= 5; r++) {
+      ctx.strokeStyle = grainDarkHex;
+      ctx.globalAlpha = 0.22 - r * 0.03;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(kx, ky, r * 11, r * 4.5, (rand() - 0.5) * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  ctx.globalAlpha = 1;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -94,13 +109,14 @@ export class ChessBoard3D {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#090b12');
-    this.scene.fog = new THREE.FogExp2('#090b12', 0.022);
+    this.scene.background = new THREE.Color('#17110c');
+    this.scene.fog = new THREE.FogExp2('#17110c', 0.024);
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
 
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 140);
+    this._updateCameraForAspect(w, h);
     this.camera.position.set(0, 10.6, 11.4);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -115,8 +131,8 @@ export class ChessBoard3D {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
-    this.controls.minDistance = 6.2;
-    this.controls.maxDistance = 24;
+    this.controls.minDistance = 6.0;
+    this.controls.maxDistance = 28;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.minPolarAngle = 0.14;
     this.controls.target.set(0, 0.35, 0);
@@ -145,6 +161,8 @@ export class ChessBoard3D {
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
+    this.torchLights = [];
+    this.torchFlames = [];
 
     this._setupLighting();
     this._setupEnvironment();
@@ -161,12 +179,13 @@ export class ChessBoard3D {
   }
 
   _setupLighting() {
-    const hemi = new THREE.HemisphereLight('#b8c7ff', '#1e1624', 0.65);
+    // Warm candlelit stone-hall ambient bounce (no cool blue space glow)
+    const hemi = new THREE.HemisphereLight('#ffe1b5', '#2a1c12', 0.72);
     this.scene.add(hemi);
 
-    // Primary overhead studio key light
-    const key = new THREE.SpotLight('#fff3dc', 95, 45, Math.PI * 0.32, 0.45, 1.45);
-    key.position.set(6.5, 15.5, 7.5);
+    // Warm overhead chandelier key light
+    const key = new THREE.SpotLight('#ffe8c4', 105, 48, Math.PI * 0.36, 0.5, 1.4);
+    key.position.set(6.0, 15.5, 7.0);
     key.castShadow = true;
     key.shadow.mapSize.width = 2048;
     key.shadow.mapSize.height = 2048;
@@ -174,62 +193,111 @@ export class ChessBoard3D {
     key.shadow.radius = 3;
     this.scene.add(key);
 
-    // Cool azure rim light to outline dark obsidian pieces cleanly
-    const rim = new THREE.DirectionalLight('#7ea8ff', 1.15);
+    // Soft warm moonlit window rim so dark pieces still pop clearly
+    const rim = new THREE.DirectionalLight('#d9b88c', 0.95);
     rim.position.set(-10, 9, -11);
     this.scene.add(rim);
 
-    // Warm golden side fill light
-    const fill = new THREE.PointLight('#ffbf6b', 18, 28, 1.5);
-    fill.position.set(10, 5, -6);
+    // Warm hearth side fill
+    const fill = new THREE.PointLight('#ff9e4a', 18, 28, 1.5);
+    fill.position.set(10, 5.5, -6);
     this.scene.add(fill);
-
-    // Subtle under-glow around the board
-    const under = new THREE.PointLight('#4d6cff', 10, 22, 1.6);
-    under.position.set(0, -2.5, 0);
-    this.scene.add(under);
   }
 
   _setupEnvironment() {
-    // Reflective dark chamber pedestal floor far below
+    // Heavy medieval castle oak table / stone dais beneath the board
     const floor = new THREE.Mesh(
-      new THREE.CylinderGeometry(24, 24, 0.5, 64),
+      new THREE.CylinderGeometry(24, 24, 0.5, 48),
       new THREE.MeshStandardMaterial({
-        color: '#0c0f18',
-        roughness: 0.45,
-        metalness: 0.35,
+        color: '#221811',
+        roughness: 0.78,
+        metalness: 0.08,
       })
     );
     floor.position.y = -1.25;
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    // Subtle decorative gold floor ring
+    // Aged hammered-bronze floor ring inlay
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(8.1, 8.22, 64),
-      new THREE.MeshBasicMaterial({ color: '#c8a34b', side: THREE.DoubleSide, transparent: true, opacity: 0.25 })
+      new THREE.RingGeometry(8.2, 8.38, 48),
+      new THREE.MeshBasicMaterial({ color: '#a88240', side: THREE.DoubleSide, transparent: true, opacity: 0.28 })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = -0.99;
     this.scene.add(ring);
 
-    // Floating golden ambient motes
-    const moteCount = 120;
+    // 4 Wrought-Iron Corner Torch Braziers around the war-table
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#2b2826', roughness: 0.58, metalness: 0.78 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#b58c42', roughness: 0.35, metalness: 0.82 });
+    const coalMat = new THREE.MeshStandardMaterial({
+      color: '#ff6a1a',
+      emissive: '#ff4400',
+      emissiveIntensity: 1.5,
+      roughness: 0.6,
+    });
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: '#ffb84d',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const brazierOffset = SQUARE_SIZE * 4 + 1.45;
+    const corners = [
+      [-brazierOffset, -brazierOffset],
+      [brazierOffset, -brazierOffset],
+      [-brazierOffset, brazierOffset],
+      [brazierOffset, brazierOffset],
+    ];
+
+    corners.forEach(([cx, cz], idx) => {
+      const stand = new THREE.Group();
+      stand.position.set(cx, -1.0, cz);
+
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.22, 8), ironMat);
+      foot.position.y = 0.11;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 1.55, 8), ironMat);
+      pole.position.y = 0.92;
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 6, 12), brassMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = 1.55;
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.18, 0.28, 8), ironMat);
+      bowl.position.y = 1.72;
+      const coals = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), coalMat);
+      coals.scale.set(1.1, 0.55, 1.1);
+      coals.position.y = 1.84;
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.46, 7), flameMat);
+      flame.position.y = 2.08;
+
+      stand.add(foot, pole, collar, bowl, coals, flame);
+      this.scene.add(stand);
+
+      const tLight = new THREE.PointLight('#ff9a3c', 11, 14, 1.7);
+      tLight.position.set(cx, 1.35, cz);
+      this.scene.add(tLight);
+      this.torchLights.push({ light: tLight, base: 11, phase: idx * 1.7 });
+      this.torchFlames.push({ mesh: flame, baseY: 2.08, phase: idx * 1.7 });
+    });
+
+    // Subtle rising warm hearth embers (replaces space stardust)
+    const moteCount = 64;
     const positions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
-      const r = 7 + Math.random() * 14;
+      const r = 6.8 + Math.random() * 9.5;
       const theta = Math.random() * Math.PI * 2;
       positions[i * 3] = Math.cos(theta) * r;
-      positions[i * 3 + 1] = Math.random() * 10 - 0.5;
+      positions[i * 3 + 1] = Math.random() * 6.5;
       positions[i * 3 + 2] = Math.sin(theta) * r;
     }
     const moteGeo = new THREE.BufferGeometry();
     moteGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const moteMat = new THREE.PointsMaterial({
-      color: '#f5d483',
-      size: 0.08,
+      color: '#ffaa4c',
+      size: 0.065,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.5,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -239,32 +307,45 @@ export class ChessBoard3D {
 
   _buildBoard() {
     const boardSpan = SQUARE_SIZE * 8;
-    const frameSpan = boardSpan + 1.35;
+    const frameSpan = boardSpan + 1.5;
 
-    // Sculpted walnut & obsidian pedestal base
+    // Heavy carved dark-oak war-table base with real wood grain
+    const frameWoodTex = createWoodTexture('#4a2d18', '#2a160a', '#633e22', 7);
+    const baseWoodTex = createWoodTexture('#2e1b0e', '#1a0e06', '#422816', 19);
+
     const baseOuter = new THREE.Mesh(
-      new THREE.BoxGeometry(frameSpan + 0.35, 0.46, frameSpan + 0.35),
-      new THREE.MeshStandardMaterial({ color: '#1b1412', roughness: 0.38, metalness: 0.22 })
+      new THREE.BoxGeometry(frameSpan + 0.55, 0.54, frameSpan + 0.55),
+      new THREE.MeshStandardMaterial({ map: baseWoodTex, roughness: 0.82, metalness: 0.04 })
     );
-    baseOuter.position.y = -0.58;
+    baseOuter.position.y = -0.61;
     baseOuter.receiveShadow = true;
     this.scene.add(baseOuter);
 
     const frameTop = new THREE.Mesh(
-      new THREE.BoxGeometry(frameSpan, 0.34, frameSpan),
-      new THREE.MeshStandardMaterial({ color: '#2b1e16', roughness: 0.32, metalness: 0.18 })
+      new THREE.BoxGeometry(frameSpan, 0.36, frameSpan),
+      new THREE.MeshStandardMaterial({ map: frameWoodTex, roughness: 0.72, metalness: 0.04 })
     );
-    frameTop.position.y = -0.22;
+    frameTop.position.y = -0.23;
     frameTop.receiveShadow = true;
     this.scene.add(frameTop);
 
-    // Brushed gold inlay trim around playing surface
+    // Hammered wrought-iron corner brackets & studs on the oak frame
+    const studMat = new THREE.MeshStandardMaterial({ color: '#383430', roughness: 0.45, metalness: 0.85 });
+    const studGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.07, 8);
+    const sOff = frameSpan / 2 - 0.28;
+    for (const [sx, sz] of [[-sOff, -sOff], [sOff, -sOff], [-sOff, sOff], [sOff, sOff]]) {
+      const stud = new THREE.Mesh(studGeo, studMat);
+      stud.position.set(sx, -0.04, sz);
+      this.scene.add(stud);
+    }
+
+    // Antique hammered brass inlay trim around playing surface
     const trimMat = new THREE.MeshStandardMaterial({
-      color: '#d9b45a',
-      roughness: 0.26,
-      metalness: 0.88,
+      color: '#b88f46',
+      roughness: 0.38,
+      metalness: 0.82,
     });
-    const trimThick = 0.07;
+    const trimThick = 0.08;
     const trimSpan = boardSpan + trimThick * 2;
     const trimBars = [
       [trimSpan, 0.06, trimThick, 0, -0.02, boardSpan / 2 + trimThick / 2],
@@ -278,23 +359,19 @@ export class ChessBoard3D {
       this.scene.add(bar);
     }
 
-    // Marble textures for light and dark squares
-    const lightTex = createMarbleTexture('#e9dec9', 'rgba(182,165,140,0.35)', 'rgba(255,250,240,0.35)', 11);
-    const darkTex = createMarbleTexture('#293640', 'rgba(148,180,196,0.18)', 'rgba(14,20,28,0.45)', 29);
+    // Handcrafted Honey-Oak (light) & Roasted-Walnut (dark) wooden board squares
+    const lightTex = createWoodTexture('#c89c63', '#966b38', '#deb882', 11);
+    const darkTex = createWoodTexture('#4e2e19', '#2b160a', '#6b4226', 29);
 
-    const lightMat = new THREE.MeshPhysicalMaterial({
+    const lightMat = new THREE.MeshStandardMaterial({
       map: lightTex,
-      roughness: 0.24,
-      metalness: 0.05,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.22,
+      roughness: 0.62,
+      metalness: 0.03,
     });
-    const darkMat = new THREE.MeshPhysicalMaterial({
+    const darkMat = new THREE.MeshStandardMaterial({
       map: darkTex,
-      roughness: 0.22,
-      metalness: 0.1,
-      clearcoat: 0.55,
-      clearcoatRoughness: 0.18,
+      roughness: 0.65,
+      metalness: 0.03,
     });
 
     const tileGeo = new THREE.BoxGeometry(SQUARE_SIZE - 0.014, 0.14, SQUARE_SIZE - 0.014);
@@ -437,16 +514,16 @@ export class ChessBoard3D {
     };
 
     if (lastMove) {
-      addPlate(lastMove.from, '#e6b84c', 0.24);
-      addPlate(lastMove.to, '#f5c851', 0.34);
+      addPlate(lastMove.from, '#c89b44', 0.24);
+      addPlate(lastMove.to, '#d9ab4e', 0.34);
     }
 
     if (selected) {
-      addPlate(selected, '#49d8ff', 0.44);
+      addPlate(selected, '#d8a848', 0.38);
       const pos = squareToWorld(selected);
       const selRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.46, 0.56, 36),
-        new THREE.MeshBasicMaterial({ color: '#6ae4ff', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        new THREE.RingGeometry(0.45, 0.56, 32),
+        new THREE.MeshBasicMaterial({ color: '#f0cb72', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
       );
       selRing.rotation.x = -Math.PI / 2;
       selRing.position.set(pos.x, 0.025, pos.z);
@@ -455,11 +532,11 @@ export class ChessBoard3D {
     }
 
     if (checkSquare) {
-      addPlate(checkSquare, '#ff2a3c', 0.52);
+      addPlate(checkSquare, '#a81e22', 0.52);
       const pos = squareToWorld(checkSquare);
       const warn = new THREE.Mesh(
-        new THREE.RingGeometry(0.48, 0.62, 36),
-        new THREE.MeshBasicMaterial({ color: '#ff3b4d', side: THREE.DoubleSide, transparent: true, opacity: 0.95 })
+        new THREE.RingGeometry(0.48, 0.62, 32),
+        new THREE.MeshBasicMaterial({ color: '#d9382e', side: THREE.DoubleSide, transparent: true, opacity: 0.95 })
       );
       warn.rotation.x = -Math.PI / 2;
       warn.position.set(pos.x, 0.03, pos.z);
@@ -473,35 +550,36 @@ export class ChessBoard3D {
       const isCastle = mv.flags.includes('k') || mv.flags.includes('q');
 
       if (isCapture) {
-        // Dramatic pulsing crimson targeting reticle
+        // Heraldic crimson wax-seal capture ring
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.44, 0.56, 32),
-          new THREE.MeshBasicMaterial({ color: '#ff3b4f', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+          new THREE.RingGeometry(0.44, 0.57, 32),
+          new THREE.MeshBasicMaterial({ color: '#c7322a', side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
         );
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(pos.x, 0.032, pos.z);
         this.highlightGroup.add(ring);
         this.pulsingMarkers.push({ mesh: ring, kind: 'capture' });
 
-        addPlate(mv.to, '#ff263d', 0.25);
+        addPlate(mv.to, '#9e211c', 0.28);
       } else if (isCastle) {
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(0.28, 0.44, 28),
-          new THREE.MeshBasicMaterial({ color: '#47e8d8', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+          new THREE.MeshBasicMaterial({ color: '#d9ae52', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
         );
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(pos.x, 0.03, pos.z);
         this.highlightGroup.add(ring);
         this.pulsingMarkers.push({ mesh: ring, kind: 'ring' });
       } else {
-        // Glowing emerald orb + subtle halo
-        const dot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.15, 16, 14),
-          new THREE.MeshBasicMaterial({ color: '#39f09f', transparent: true, opacity: 0.88 })
+        // Grounded antique brass medallion disc (no floating neon sci-fi orbs)
+        const disc = new THREE.Mesh(
+          new THREE.CircleGeometry(0.2, 24),
+          new THREE.MeshBasicMaterial({ color: '#d4a64a', side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
         );
-        dot.position.set(pos.x, 0.14, pos.z);
-        this.highlightGroup.add(dot);
-        this.pulsingMarkers.push({ mesh: dot, kind: 'bob', baseY: 0.14 });
+        disc.rotation.x = -Math.PI / 2;
+        disc.position.set(pos.x, 0.025, pos.z);
+        this.highlightGroup.add(disc);
+        this.pulsingMarkers.push({ mesh: disc, kind: 'ring' });
       }
     }
   }
@@ -596,15 +674,24 @@ export class ChessBoard3D {
     this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
   }
 
+  /** Adjust camera FOV smoothly on portrait/narrow mobile screens so all 8 files stay visible */
+  _updateCameraForAspect(w, h) {
+    const aspect = w / Math.max(1, h);
+    this.camera.aspect = aspect;
+    // Widen vertical FOV on portrait phones so horizontal board span never clips
+    this.camera.fov = aspect < 1.0 ? THREE.MathUtils.clamp(42 / Math.pow(aspect, 0.56), 42, 72) : 42;
+    this.camera.updateProjectionMatrix();
+  }
+
   _setupResize() {
     const onResize = () => {
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+      this._updateCameraForAspect(w, h);
       this.renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', () => setTimeout(onResize, 120));
     // Cancel manual transition if user drags camera
     this.controls.addEventListener('start', () => {
       if (!this._cinematicLock) {
@@ -618,10 +705,19 @@ export class ChessBoard3D {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const elapsed = this.clock.elapsedTime;
 
-    // Gentle ambient motes drift
+    // Gentle hearth embers & flickering corner torch braziers
     if (this.ambientMotes) {
-      this.ambientMotes.rotation.y = elapsed * 0.025;
-      this.ambientMotes.position.y = Math.sin(elapsed * 0.4) * 0.2;
+      this.ambientMotes.rotation.y = elapsed * 0.02;
+      this.ambientMotes.position.y = Math.sin(elapsed * 0.5) * 0.18;
+    }
+    for (let i = 0; i < this.torchLights.length; i++) {
+      const t = this.torchLights[i];
+      const flicker = Math.sin(elapsed * 7.5 + t.phase) * 1.1 + Math.sin(elapsed * 13.2 + t.phase * 2) * 0.6;
+      t.light.intensity = t.base + flicker;
+      const f = this.torchFlames[i];
+      if (f) {
+        f.mesh.scale.set(1 + flicker * 0.04, 1 + flicker * 0.08, 1 + flicker * 0.04);
+      }
     }
 
     // Pulse legal move highlights

@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>3-D Chess — Royal Arena</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>3-D Chess — Medieval War-Table</title>
   <link rel="stylesheet" href="./css/styles.css" />
   <script type="importmap">
     {
@@ -22,14 +22,14 @@
     <div class="brand">
       <div class="brand-crest">♛</div>
       <div>
-        <div class="brand-title">3-D Chess · Royal Arena</div>
-        <div class="brand-sub">Official FIDE Rules · 6 Unique Capture Animations</div>
+        <div class="brand-title">3-D Chess · Royal War-Table</div>
+        <div class="brand-sub">Official FIDE Laws · 14 Medieval Combat &amp; Duel Animations</div>
       </div>
     </div>
 
     <div class="topbar-actions">
-      <button id="btn-showcase" class="pill-btn highlight" title="Preview all 6 unique 3D capture animations live">
-        ✦ Showcase Captures
+      <button id="btn-showcase" class="pill-btn highlight" title="Preview all medieval piece captures and special duels live">
+        ⚔ Combat Showcase
       </button>
       <button id="btn-rules" class="pill-btn">Official FIDE Rules</button>
       <button id="btn-cinematics" class="pill-btn active">Cam Zoom: On</button>
@@ -45,19 +45,31 @@
     <div id="capture-banner-title" class="capture-banner-title">Royal Blade Vortex</div>
   </div>
 
-  <!-- Live 6-Piece Capture Animation Showcase Strip -->
+  <!-- Live Medieval Capture & Special Duel Showcase Strip -->
   <div id="showcase-bar" class="showcase-bar hidden">
     <div class="showcase-header">
-      <span>✦ Live Capture Animation Showcase (Restores your game afterward)</span>
+      <span>⚔ Medieval Combat Showcase (Restores your game afterward)</span>
       <button id="btn-close-showcase" class="close-x" title="Close">✕</button>
     </div>
+    <div class="showcase-group-label">Piece Signatures</div>
     <div class="showcase-btns">
-      <button class="showcase-btn" data-showcase="p">♙ Pawn · Spear Lunge</button>
-      <button class="showcase-btn" data-showcase="n">♘ Knight · Meteor Slam</button>
-      <button class="showcase-btn" data-showcase="b">♗ Bishop · Orbital Smite</button>
-      <button class="showcase-btn" data-showcase="r">♖ Rook · Siege Ram</button>
-      <button class="showcase-btn" data-showcase="q">♕ Queen · Blade Vortex</button>
-      <button class="showcase-btn" data-showcase="k">♔ King · Thunderstrike</button>
+      <button class="showcase-btn" data-showcase="p">♙ Pawn · Pike &amp; Shield</button>
+      <button class="showcase-btn" data-showcase="n">♘ Knight · Lance Charge</button>
+      <button class="showcase-btn" data-showcase="b">♗ Bishop · War Mace</button>
+      <button class="showcase-btn" data-showcase="r">♖ Rook · Siege Catapult</button>
+      <button class="showcase-btn" data-showcase="q">♕ Queen · Greatsword</button>
+      <button class="showcase-btn" data-showcase="k">♔ King · Claymore</button>
+    </div>
+    <div class="showcase-group-label">Special Piece-vs-Piece Duels</div>
+    <div class="showcase-btns">
+      <button class="showcase-btn duel" data-showcase="b_x_n">♗×♘ Unhorse &amp; Behead</button>
+      <button class="showcase-btn duel" data-showcase="n_x_n">♘×♘ Tournament Joust</button>
+      <button class="showcase-btn duel" data-showcase="q_x_q">♕×♕ Swordfight</button>
+      <button class="showcase-btn duel" data-showcase="p_x_q">♙×♕ Crossbow Ambush</button>
+      <button class="showcase-btn duel" data-showcase="r_x_n">♖×♘ Iron Portcullis</button>
+      <button class="showcase-btn duel" data-showcase="n_x_q">♘×♕ Sabre Vault</button>
+      <button class="showcase-btn duel" data-showcase="k_x_q">♔×♕ Shield Execution</button>
+      <button class="showcase-btn duel" data-showcase="b_x_r">♗×♖ Greek Fire</button>
     </div>
   </div>
 
@@ -122,7 +134,7 @@
         <div class="seg-3">
           <button class="opt-btn active" data-side="w">♔ White</button>
           <button class="opt-btn" data-side="b">♚ Black</button>
-          <button class="opt-btn" data-side="random">🎲 Random</button>
+          <button class="opt-btn" data-side="random">⚜ Random</button>
         </div>
       </div>
 

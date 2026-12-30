@@ -1,13 +1,45 @@
 /**
- * Procedural Web Audio Synthesizer for 3-D Chess
- * Generates crisp board sounds + bespoke cinematic SFX for all 6 capture animations.
+ * Real Sample-Based Medieval Audio Engine for 3-D Chess
+ * Plays genuine CC0 recorded wooden knocks, steel sword draws & clashes,
+ * galloping horse hooves, medieval war-horns, crossbow shots, splintering oak,
+ * iron portcullis slams, and catapult boulder crashes from ./audio/.
  */
+
+const SAMPLE_FILES = {
+  woodHit1: './audio/wood_hit_1.ogg',
+  woodHit2: './audio/wood_hit_2.ogg',
+  woodHit3: './audio/wood_hit_3.ogg',
+  woodBreak1: './audio/wood_break_1.ogg',
+  woodBreak2: './audio/wood_break_2.ogg',
+  woodFall1: './audio/wood_fall_1.ogg',
+  woodFall2: './audio/wood_fall_2.ogg',
+  swordDraw: './audio/sword_draw.ogg',
+  swordSwing1: './audio/sword_swing_1.ogg',
+  swordSwing2: './audio/sword_swing_2.ogg',
+  swordClash1: './audio/sword_clash_1.ogg',
+  swordClash2: './audio/sword_clash_2.ogg',
+  swordClash3: './audio/sword_clash_3.ogg',
+  swordClash4: './audio/sword_clash_4.ogg',
+  bladeSlice: './audio/blade_slice.wav',
+  crossbow: './audio/crossbow.wav',
+  metalHit1: './audio/metal_hit_1.ogg',
+  metalHit2: './audio/metal_hit_2.ogg',
+  portcullis: './audio/portcullis.ogg',
+  rockHit: './audio/rock_hit.ogg',
+  rockSmash: './audio/rock_smash.ogg',
+  horseTrot: './audio/horse_trot.ogg',
+  warHorn: './audio/war_horn.ogg',
+};
+
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
     this.masterGain = null;
+    this.buffers = new Map();
+    this._loading = null;
   }
 
   _ensureContext() {
@@ -17,8 +49,9 @@ class SoundEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.55;
+      this.masterGain.gain.value = 0.78;
       this.masterGain.connect(this.ctx.destination);
+      this._preloadAll();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -26,473 +59,203 @@ class SoundEngine {
     return this.ctx;
   }
 
+  _preloadAll() {
+    if (this._loading || !this.ctx) return;
+    this._loading = Promise.all(
+      Object.entries(SAMPLE_FILES).map(async ([key, url]) => {
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok) return;
+          const arr = await resp.arrayBuffer();
+          const decoded = await this.ctx.decodeAudioData(arr);
+          this.buffers.set(key, decoded);
+        } catch {
+          // Ignore individual decode failure silently
+        }
+      })
+    );
+  }
+
   setEnabled(val) {
     this.enabled = !!val;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.enabled ? 0.55 : 0, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(this.enabled ? 0.78 : 0, this.ctx.currentTime, 0.03);
     }
   }
 
-  _noiseBuffer(ctx, duration = 1.0) {
-    const len = Math.floor(ctx.sampleRate * duration);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    return buf;
-  }
-
-  playSelect() {
+  /**
+   * Play a decoded real-world audio sample with optional delay, volume, pitch & max duration.
+   */
+  _play(key, { volume = 0.85, rate = 1.0, delay = 0, offset = 0, duration = null, fadeOut = 0.12 } = {}) {
     const ctx = this._ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(760, now + 0.06);
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.08);
-  }
-
-  playMove() {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    // Warm wooden/marble placement thud
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(62, now + 0.11);
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.14);
-
-    // Subtle click transient
-    const noise = ctx.createBufferSource();
-    noise.buffer = this._noiseBuffer(ctx, 0.05);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 1400;
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.14, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-    noise.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(this.masterGain);
-    noise.start(now);
-  }
-
-  playCastle() {
-    this.playMove();
-    setTimeout(() => this.playMove(), 180);
-  }
-
-  playCheck() {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const freqs = [330, 440, 660];
-    freqs.forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 1800;
-      osc.frequency.setValueAtTime(f, now + idx * 0.04);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.04);
-      gain.gain.linearRampToValueAtTime(0.11, now + idx * 0.04 + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.04 + 0.45);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now + idx * 0.04);
-      osc.stop(now + idx * 0.04 + 0.48);
-    });
-  }
-
-  playGameOver(isWin = true) {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const notes = isWin ? [261.6, 329.6, 392.0, 523.25] : [392.0, 349.2, 311.1, 261.6];
-    notes.forEach((f, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      const t = now + i * 0.13;
-      osc.frequency.setValueAtTime(f, t);
-      gain.gain.setValueAtTime(0.001, t);
-      gain.gain.linearRampToValueAtTime(0.16, t + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(t);
-      osc.stop(t + 0.7);
-    });
-  }
-
-  playPromote() {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      const t = now + i * 0.065;
-      osc.frequency.setValueAtTime(f, t);
-      gain.gain.setValueAtTime(0.001, t);
-      gain.gain.linearRampToValueAtTime(0.12, t + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(t);
-      osc.stop(t + 0.5);
-    });
-  }
-
-  // --- UNIQUE CAPTURE SFX ---
-
-  /** PAWN: Shield charge + metallic spear clang + launch whoosh */
-  playPawnCapture(phase = 'impact') {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    if (phase === 'windup') {
-      // Crisp spear draw whoosh
-      const noise = ctx.createBufferSource();
-      noise.buffer = this._noiseBuffer(ctx, 0.25);
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(600, now);
-      filter.frequency.exponentialRampToValueAtTime(2400, now + 0.22);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.01, now);
-      gain.gain.linearRampToValueAtTime(0.18, now + 0.12);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      noise.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.masterGain);
-      noise.start(now);
-      return;
-    }
-
-    // Metallic steel clang + shield bash punch
-    const partials = [780, 1185, 1920, 2860];
-    partials.forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = idx % 2 === 0 ? 'square' : 'triangle';
-      osc.frequency.setValueAtTime(f, now);
-      osc.frequency.exponentialRampToValueAtTime(f * 0.85, now + 0.32);
-      gain.gain.setValueAtTime(0.12 / (idx + 1), now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.38);
-    });
-
-    const punch = ctx.createOscillator();
-    const pGain = ctx.createGain();
-    punch.type = 'sine';
-    punch.frequency.setValueAtTime(180, now);
-    punch.frequency.exponentialRampToValueAtTime(42, now + 0.22);
-    pGain.gain.setValueAtTime(0.38, now);
-    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    punch.connect(pGain);
-    pGain.connect(this.masterGain);
-    punch.start(now);
-    punch.stop(now + 0.25);
-  }
-
-  /** KNIGHT: Cavalry leap whoosh + meteor seismic hoof-slam */
-  playKnightCapture(phase = 'impact') {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    if (phase === 'windup') {
-      // Rising heroic leap whoosh
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(140, now);
-      osc.frequency.exponentialRampToValueAtTime(520, now + 0.32);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.36);
-      return;
-    }
-
-    // Massive seismic meteor slam
-    const sub = ctx.createOscillator();
-    const sGain = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(135, now);
-    sub.frequency.exponentialRampToValueAtTime(28, now + 0.55);
-    sGain.gain.setValueAtTime(0.55, now);
-    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-    sub.connect(sGain);
-    sGain.connect(this.masterGain);
-    sub.start(now);
-    sub.stop(now + 0.62);
-
-    // Shatter crunch
-    const noise = ctx.createBufferSource();
-    noise.buffer = this._noiseBuffer(ctx, 0.45);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2200, now);
-    filter.frequency.exponentialRampToValueAtTime(180, now + 0.42);
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.35, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
-    noise.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(this.masterGain);
-    noise.start(now);
-  }
-
-  /** BISHOP: Arcane charge chord + radiant celestial orbital beam */
-  playBishopCapture(phase = 'impact') {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    if (phase === 'windup') {
-      // Shimmering harmonic swell
-      [293.66, 440, 587.33, 880].forEach((f, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(f * 0.96, now);
-        osc.frequency.linearRampToValueAtTime(f * 1.03, now + 0.45);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.075, now + 0.35);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-        osc.connect(gain);
-        gain.connect(this.masterGain);
-        osc.start(now);
-        osc.stop(now + 0.58);
-      });
-      return;
-    }
-
-    // Orbital laser pillar + angelic chime dissolve
-    const beam = ctx.createOscillator();
-    const bGain = ctx.createGain();
-    beam.type = 'sawtooth';
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1600, now);
-    filter.frequency.exponentialRampToValueAtTime(420, now + 0.7);
-    filter.Q.value = 2.5;
-    beam.frequency.setValueAtTime(220, now);
-    beam.frequency.exponentialRampToValueAtTime(110, now + 0.7);
-    bGain.gain.setValueAtTime(0.28, now);
-    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
-    beam.connect(filter);
-    filter.connect(bGain);
-    bGain.connect(this.masterGain);
-    beam.start(now);
-    beam.stop(now + 0.78);
-
-    // High crystalline sparkle chimes
-    [1174.66, 1567.98, 2349.32].forEach((f, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      const t = now + i * 0.08;
-      osc.frequency.setValueAtTime(f, t);
-      gain.gain.setValueAtTime(0.09, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(t);
-      osc.stop(t + 0.52);
-    });
-  }
-
-  /** ROOK: Siege rumble charge + stone battering-ram explosion */
-  playRookCapture(phase = 'impact') {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    if (phase === 'windup') {
-      // Heavy rumbling stone grind
-      const noise = ctx.createBufferSource();
-      noise.buffer = this._noiseBuffer(ctx, 0.5);
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(180, now);
-      filter.frequency.linearRampToValueAtTime(420, now + 0.45);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.04, now);
-      gain.gain.linearRampToValueAtTime(0.26, now + 0.42);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-      noise.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.masterGain);
-      noise.start(now);
-      return;
-    }
-
-    // Colossal cannon-like ram explosion + rock debris crackle
-    const boom = ctx.createOscillator();
-    const bGain = ctx.createGain();
-    boom.type = 'triangle';
-    boom.frequency.setValueAtTime(110, now);
-    boom.frequency.exponentialRampToValueAtTime(22, now + 0.65);
-    bGain.gain.setValueAtTime(0.62, now);
-    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
-    boom.connect(bGain);
-    bGain.connect(this.masterGain);
-    boom.start(now);
-    boom.stop(now + 0.72);
-
-    const debris = ctx.createBufferSource();
-    debris.buffer = this._noiseBuffer(ctx, 0.65);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(900, now);
-    filter.frequency.exponentialRampToValueAtTime(220, now + 0.6);
-    const dGain = ctx.createGain();
-    dGain.gain.setValueAtTime(0.42, now);
-    dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.64);
-    debris.connect(filter);
-    filter.connect(dGain);
-    dGain.connect(this.masterGain);
-    debris.start(now);
-  }
-
-  /** QUEEN: Rapid blade vortex slashes + royal supernova detonation */
-  playQueenCapture(phase = 'impact') {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    if (phase === 'windup') {
-      // Three rapid razor-blade crystalline swishes
-      for (let i = 0; i < 3; i++) {
-        const t = now + i * 0.13;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(1400 + i * 350, t);
-        osc.frequency.exponentialRampToValueAtTime(420, t + 0.11);
-        gain.gain.setValueAtTime(0.11, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-        osc.connect(gain);
-        gain.connect(this.masterGain);
-        osc.start(t);
-        osc.stop(t + 0.13);
+    const buf = this.buffers.get(key);
+    if (!buf) {
+      // If still preloading on very first click, play once ready
+      if (this._loading) {
+        this._loading.then(() => {
+          const b2 = this.buffers.get(key);
+          if (b2 && this.enabled) {
+            this._triggerBuffer(b2, { volume, rate, delay: 0, offset, duration, fadeOut });
+          }
+        });
       }
       return;
     }
-
-    // Supernova crystal shatter + deep dramatic boom
-    const sub = ctx.createOscillator();
-    const sGain = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(160, now);
-    sub.frequency.exponentialRampToValueAtTime(32, now + 0.55);
-    sGain.gain.setValueAtTime(0.48, now);
-    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-    sub.connect(sGain);
-    sGain.connect(this.masterGain);
-    sub.start(now);
-    sub.stop(now + 0.62);
-
-    [987.77, 1318.5, 1975.5, 2637.0].forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      const t = now + idx * 0.03;
-      osc.frequency.setValueAtTime(f, t);
-      osc.frequency.exponentialRampToValueAtTime(f * 1.15, t + 0.42);
-      gain.gain.setValueAtTime(0.1, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(t);
-      osc.stop(t + 0.48);
-    });
+    this._triggerBuffer(buf, { volume, rate, delay, offset, duration, fadeOut });
   }
 
-  /** KING: Sovereign thunderstrike + crackling lightning + deep royal gong */
-  playKingCapture(phase = 'impact') {
-    const ctx = this._ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
+  _triggerBuffer(buf, { volume, rate, delay, offset, duration, fadeOut }) {
+    if (!this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
 
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+
+    src.connect(gain);
+    gain.connect(this.masterGain);
+
+    if (duration !== null) {
+      const end = now + duration;
+      const fadeStart = Math.max(now, end - fadeOut);
+      gain.gain.setValueAtTime(volume, fadeStart);
+      gain.gain.linearRampToValueAtTime(0.001, end);
+      src.start(now, offset, duration + 0.02);
+    } else {
+      src.start(now, offset);
+    }
+  }
+
+  // --- BOARD & GAMEPLAY SOUNDS (REAL RECORDINGS) ---
+
+  playSelect() {
+    this._play('woodHit1', { volume: 0.42, rate: 1.28 + Math.random() * 0.08 });
+  }
+
+  playMove() {
+    const key = pick(['woodHit1', 'woodHit2', 'woodHit3']);
+    this._play(key, { volume: 0.78, rate: 0.94 + Math.random() * 0.12 });
+  }
+
+  playCastle() {
+    this._play('woodHit2', { volume: 0.78, rate: 0.96 });
+    this._play('woodHit3', { volume: 0.72, rate: 1.04, delay: 0.19 });
+  }
+
+  playCheck() {
+    this._play('metalHit2', { volume: 0.72, rate: 0.85 });
+    this._play('warHorn', { volume: 0.52, rate: 1.0, delay: 0.05, duration: 1.35, fadeOut: 0.35 });
+  }
+
+  playGameOver(isWin = true) {
+    this._play('warHorn', {
+      volume: 0.72,
+      rate: isWin ? 1.05 : 0.82,
+      duration: 2.1,
+      fadeOut: 0.45,
+    });
+    this._play('metalHit2', { volume: 0.45, rate: 0.78, delay: 0.15 });
+  }
+
+  playPromote() {
+    this._play('swordDraw', { volume: 0.65, rate: 1.05 });
+    this._play('warHorn', { volume: 0.55, rate: 1.18, delay: 0.08, duration: 1.25, fadeOut: 0.35 });
+  }
+
+  // --- MEDIEVAL COMBAT & DUEL SOUNDS (REAL RECORDINGS) ---
+
+  playSwordDraw() {
+    this._play('swordDraw', { volume: 0.82, rate: 0.96 + Math.random() * 0.1 });
+  }
+
+  playSwordClash(pitchMult = 1.0) {
+    const key = pick(['swordClash1', 'swordClash2', 'swordClash3', 'swordClash4']);
+    this._play(key, { volume: 0.86, rate: pitchMult * (0.95 + Math.random() * 0.1) });
+  }
+
+  playDecapitate() {
+    this._play('bladeSlice', { volume: 0.85, rate: 1.05 });
+    this._play(pick(['swordClash1', 'swordClash3']), { volume: 0.72, rate: 0.92, delay: 0.04 });
+    this._play('woodBreak1', { volume: 0.75, rate: 0.92, delay: 0.06 });
+    // Severed wooden head tumbling & bouncing on the wooden chessboard
+    this._play('woodFall1', { volume: 0.72, rate: 1.02, delay: 0.28 });
+  }
+
+  playShieldBash() {
+    this._play('woodHit3', { volume: 0.9, rate: 0.78 });
+    this._play('metalHit1', { volume: 0.68, rate: 0.88, delay: 0.02 });
+  }
+
+  playCrossbow() {
+    this._play('crossbow', { volume: 0.9, rate: 1.0 });
+  }
+
+  playWoodSplinter() {
+    this._play(pick(['woodBreak1', 'woodBreak2']), { volume: 0.9, rate: 0.95 + Math.random() * 0.1 });
+    this._play('woodFall2', { volume: 0.65, rate: 1.05, delay: 0.16 });
+  }
+
+  playPortcullis() {
+    this._play('portcullis', { volume: 0.95, rate: 0.88 });
+    this._play('metalHit2', { volume: 0.75, rate: 0.76, delay: 0.05 });
+  }
+
+  playPawnCapture(phase = 'impact') {
     if (phase === 'windup') {
-      // Deep rising regal tension hum
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(220, now);
-      filter.frequency.exponentialRampToValueAtTime(950, now + 0.42);
-      osc.frequency.setValueAtTime(82.4, now);
-      osc.frequency.linearRampToValueAtTime(110, now + 0.42);
-      gain.gain.setValueAtTime(0.04, now);
-      gain.gain.linearRampToValueAtTime(0.22, now + 0.38);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.5);
+      this._play('swordSwing1', { volume: 0.75, rate: 1.0 });
       return;
     }
+    this.playShieldBash();
+  }
 
-    // Jagged lightning crack + thunder roll + bronze gong
-    const crack = ctx.createBufferSource();
-    crack.buffer = this._noiseBuffer(ctx, 0.8);
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(1800, now);
-    hp.frequency.exponentialRampToValueAtTime(90, now + 0.7);
-    const cGain = ctx.createGain();
-    cGain.gain.setValueAtTime(0.45, now);
-    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
-    crack.connect(hp);
-    hp.connect(cGain);
-    cGain.connect(this.masterGain);
-    crack.start(now);
+  playKnightCapture(phase = 'impact') {
+    if (phase === 'windup') {
+      // Real recorded horse hooves galloping!
+      this._play('horseTrot', { volume: 0.85, rate: 1.22, offset: 0.1, duration: 0.85, fadeOut: 0.18 });
+      return;
+    }
+    this.playWoodSplinter();
+    this.playSwordClash(0.9);
+  }
 
-    // Royal bronze gong harmonics
-    [130.8, 196.0, 277.2, 392.0].forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, now);
-      gain.gain.setValueAtTime(0.18 / (idx * 0.6 + 1), now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 1.15);
-    });
+  playBishopCapture(phase = 'impact') {
+    if (phase === 'windup') {
+      this._play('swordSwing2', { volume: 0.8, rate: 0.82 });
+      return;
+    }
+    this._play('metalHit2', { volume: 0.92, rate: 0.78 });
+    this._play('woodBreak2', { volume: 0.82, rate: 0.88, delay: 0.04 });
+    this._play('woodFall1', { volume: 0.65, rate: 0.96, delay: 0.22 });
+  }
+
+  playRookCapture(phase = 'impact') {
+    if (phase === 'windup') {
+      this._play('woodBreak2', { volume: 0.55, rate: 0.72, duration: 0.35, fadeOut: 0.1 });
+      return;
+    }
+    this._play('rockSmash', { volume: 0.95, rate: 0.9 });
+    this._play('woodBreak1', { volume: 0.75, rate: 0.85, delay: 0.06 });
+  }
+
+  playQueenCapture(phase = 'impact') {
+    if (phase === 'windup') {
+      this.playSwordDraw();
+      return;
+    }
+    this.playDecapitate();
+  }
+
+  playKingCapture(phase = 'impact') {
+    if (phase === 'windup') {
+      this.playSwordDraw();
+      this._play('warHorn', { volume: 0.58, rate: 0.95, duration: 0.85, fadeOut: 0.22 });
+      return;
+    }
+    this.playDecapitate();
+    this._play('metalHit2', { volume: 0.65, rate: 0.74, delay: 0.05 });
   }
 }
 

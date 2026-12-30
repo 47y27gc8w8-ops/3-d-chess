@@ -40,14 +40,16 @@
 
 ### Individual Pieces
 
-| Piece | Movement Pattern | Capture Signature in This 3D Game |
+| Piece | Movement Pattern | Medieval Combat Signature in This 3D Game |
 | :--- | :--- | :--- |
-| **King (K)** | Moves **one square** in any direction (horizontally, vertically, or diagonally) to any square not attacked by an opponent's piece. Can also **castle**. | *Sovereign Thunderstrike* — Calls down a branching lightning bolt & golden shockwave. |
-| **Queen (Q)** | Moves any number of unoccupied squares **horizontally, vertically, or diagonally**. | *Royal Blade Vortex* — Summons orbiting crystalline blades for a crimson-gold cyclone execution. |
-| **Rook (R)** | Moves any number of unoccupied squares **horizontally (along a rank) or vertically (along a file)**. | *Siege Battering Ram* — Armored juggernaut charge that shatters the target into bouncing debris. |
-| **Bishop (B)** | Moves any number of unoccupied squares **diagonally** (always stays on its starting square color). | *Celestial Orbital Smite* — Channels an arcane glyph and a blinding pillar of light from the heavens. |
-| **Knight (N)** | Moves in an **"L" shape**: two squares along a rank or file and one square perpendicular (one of the closest squares not on the same rank, file, or diagonal). **Can jump over other pieces.** | *Phantom Cavalry Meteor Slam* — Rears up, leaps in a high arc, and meteor-slams with a seismic shockwave. |
-| **Pawn (P)** | Moves **straight forward one square** if unoccupied. From its starting rank (`2` for White, `7` for Black), it may optionally advance **two squares** if both squares are unoccupied. Captures **one square diagonally forward**. | *Vanguard Shield-Bash & Spear Lunge* — Braces behind an energy buckler and uppercut-launches the enemy off the board. |
+| **King (K)** | Moves **one square** in any direction (horizontally, vertically, or diagonally) to any square not attacked by an opponent's piece. Can also **castle**. | *Sovereign Claymore Cleave* — Unsheathes a towering two-handed claymore for a crushing royal execution. |
+| **Queen (Q)** | Moves any number of unoccupied squares **horizontally, vertically, or diagonally**. | *Royal Greatsword Flourish* — Executes a rapid 3-strike steel fencing combo and spinning cleave. |
+| **Rook (R)** | Moves any number of unoccupied squares **horizontally (along a rank) or vertically (along a file)**. | *Siege Catapult Barrage* — Deploys a timber mangonel catapult and hurls a flaming iron-banded boulder. |
+| **Bishop (B)** | Moves any number of unoccupied squares **diagonally** (always stays on its starting square color). | *Inquisitor's Mace Smash* — Hoists a gilded flanged war mace overhead and crushes the foe into rubble. |
+| **Knight (N)** | Moves in an **"L" shape**: two squares along a rank or file and one square perpendicular (one of the closest squares not on the same rank, file, or diagonal). **Can jump over other pieces.** | *Tournament Lance Charge* — Lowers a striped jousting lance and gallops into a splintering cavalry charge. |
+| **Pawn (P)** | Moves **straight forward one square** if unoccupied. From its starting rank (`2` for White, `7` for Black), it may optionally advance **two squares** if both squares are unoccupied. Captures **one square diagonally forward**. | *Pike & Shield Wall* — Advances behind an iron-rimmed heater shield for a shield-bash and halberd thrust. |
+
+> **Special Piece-vs-Piece Medieval Duels:** Iconic matchups trigger bespoke animations — including **Bishop × Knight** (*Crozier Hook & Unhorse*), **Knight × Knight** (*Grand Tournament Joust*), **Queen × Queen** (*Duel of the Crowns* swordfight), **Pawn × Queen** (*Crossbow Regicide*), **Rook × Knight** (*Iron Portcullis Trap*), **Knight × Queen** (*Cavalry Sabre Vault*), **King × Queen** (*Shield-Wall Execution*), and **Bishop × Rook** (*Greek Fire Breach*).
 
 ### Special Moves (Article 3.7 & 3.8)
 
