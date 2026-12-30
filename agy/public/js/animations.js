@@ -1,12 +1,30 @@
 /**
- * Cinematic 3D Animation & Particle VFX System
- * Features 6 completely unique, multi-stage capture animations (one per chess piece type),
- * plus smooth quiet moves, knight hops, castling, and golden pawn promotion.
+ * Medieval 3D Combat & Capture Animation System
+ * Features:
+ *  - 6 unique medieval weapon capture animations (one per attacking piece)
+ *  - 8 bespoke piece-vs-piece medieval duel animations (e.g., Bishop takes Knight,
+ *    Knight vs Knight Joust, Queen vs Queen Swordfight, Pawn Crossbow Ambush, etc.)
+ *  - Smooth quiet moves, knight hops, castling, and royal pawn promotion.
  */
 
 import * as THREE from 'three';
 import { squareToWorld, BOARD_Y } from './board3d.js';
 import { soundEngine } from './audio.js';
+import {
+  createSword,
+  createSabre,
+  createShield,
+  createHalberd,
+  createJoustingLance,
+  createWarMace,
+  createCrozierHook,
+  createSiegeCatapult,
+  createSiegeBoulder,
+  createCrossbow,
+  createCrossbowBolt,
+  createPortcullis,
+  createFireFlask,
+} from './weapons.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
@@ -18,13 +36,33 @@ const easeOutBack = (t) => {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 };
 
+const PIECE_NAMES = {
+  p: 'PAWN',
+  n: 'KNIGHT',
+  b: 'BISHOP',
+  r: 'ROOK',
+  q: 'QUEEN',
+  k: 'KING',
+};
+
 export const CAPTURE_TITLES = {
-  p: { name: 'Vanguard Spear Lunge', color: '#4fe3ff' },
-  n: { name: 'Phantom Meteor Slam', color: '#b47aff' },
-  b: { name: 'Celestial Orbital Smite', color: '#ffd966' },
-  r: { name: 'Siege Battering Ram', color: '#ff7a33' },
-  q: { name: 'Royal Blade Vortex', color: '#ff4d94' },
-  k: { name: 'Sovereign Thunderstrike', color: '#5cc8ff' },
+  p: { name: 'Pike & Shield Wall', color: '#d8b464' },
+  n: { name: 'Tournament Lance Charge', color: '#d99345' },
+  b: { name: "Inquisitor's Mace Smash", color: '#e5c158' },
+  r: { name: 'Siege Catapult Barrage', color: '#df6c3a' },
+  q: { name: 'Royal Greatsword Flourish', color: '#e05568' },
+  k: { name: 'Sovereign Claymore Cleave', color: '#f0cc6e' },
+};
+
+export const MATCHUP_TITLES = {
+  b_x_n: { name: 'Crozier Hook & Unhorse', color: '#e8c460' },
+  n_x_n: { name: 'Grand Tournament Joust', color: '#e09a48' },
+  q_x_q: { name: 'Duel of the Crowns', color: '#e85a6f' },
+  p_x_q: { name: 'Crossbow Regicide', color: '#d4ad58' },
+  r_x_n: { name: 'Iron Portcullis Trap', color: '#d87242' },
+  n_x_q: { name: 'Cavalry Sabre Vault', color: '#d88c4a' },
+  k_x_q: { name: 'Shield-Wall Execution', color: '#f0ce74' },
+  b_x_r: { name: 'Greek Fire Breach', color: '#f07c38' },
 };
 
 export class AnimationController {
@@ -33,6 +71,7 @@ export class AnimationController {
     this.activeTasks = [];
     this.particles = [];
     this.debris = [];
+    this.flyingParts = []; // detached real 3D heads / riders / toppling bodies
     this.tempFx = [];
     this.speedMultiplier = 1.0;
     this.cinematicCamera = true;
@@ -44,7 +83,6 @@ export class AnimationController {
   _tick(dt) {
     const scaledDt = dt * this.speedMultiplier;
 
-    // Advance active scripted animations
     for (let i = this.activeTasks.length - 1; i >= 0; i--) {
       const task = this.activeTasks[i];
       task.elapsed += scaledDt;
@@ -55,7 +93,7 @@ export class AnimationController {
       }
     }
 
-    // Update glowing sparks / stardust particles
+    // Update sparks, embers & dust puffs
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.age += dt;
@@ -68,28 +106,24 @@ export class AnimationController {
       }
       const ratio = p.age / p.life;
       p.vel.y += p.gravity * dt;
-      if (p.swirl) {
-        const dx = p.mesh.position.x - p.center.x;
-        const dz = p.mesh.position.z - p.center.z;
-        const angle = p.swirl * dt;
-        const c = Math.cos(angle);
-        const s = Math.sin(angle);
-        p.mesh.position.x = p.center.x + dx * c - dz * s;
-        p.mesh.position.z = p.center.z + dx * s + dz * c;
+      if (p.drag) {
+        p.vel.multiplyScalar(1 - p.drag * dt);
       }
       p.mesh.position.addScaledVector(p.vel, dt);
       if (p.bounce && p.mesh.position.y < 0.04) {
         p.mesh.position.y = 0.04;
-        p.vel.y = Math.abs(p.vel.y) * 0.45;
-        p.vel.x *= 0.8;
-        p.vel.z *= 0.8;
+        p.vel.y = Math.abs(p.vel.y) * 0.42;
+        p.vel.x *= 0.78;
+        p.vel.z *= 0.78;
       }
-      const scale = Math.max(0.001, p.startScale * (1 - ratio * 0.85));
+      const scale = p.grow
+        ? p.startScale * (1 + ratio * 1.6)
+        : Math.max(0.001, p.startScale * (1 - ratio * 0.85));
       p.mesh.scale.setScalar(scale);
       p.mesh.material.opacity = (1 - ratio) * p.startOpacity;
     }
 
-    // Update 3D physics debris (shattered victim chunks)
+    // Update 3D physics debris (shattered marble/stone/wood fragments)
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.age += dt;
@@ -100,17 +134,17 @@ export class AnimationController {
         this.debris.splice(i, 1);
         continue;
       }
-      d.vel.y -= 16.5 * dt;
+      d.vel.y -= 17.0 * dt;
       d.mesh.position.addScaledVector(d.vel, dt);
       d.mesh.rotation.x += d.angVel.x * dt;
       d.mesh.rotation.y += d.angVel.y * dt;
       d.mesh.rotation.z += d.angVel.z * dt;
       if (d.mesh.position.y < d.halfSize) {
         d.mesh.position.y = d.halfSize;
-        d.vel.y = Math.abs(d.vel.y) * 0.42;
-        d.vel.x *= 0.76;
-        d.vel.z *= 0.76;
-        d.angVel.multiplyScalar(0.8);
+        d.vel.y = Math.abs(d.vel.y) * 0.4;
+        d.vel.x *= 0.74;
+        d.vel.z *= 0.74;
+        d.angVel.multiplyScalar(0.78);
       }
       const fadeStart = d.life * 0.65;
       if (d.age > fadeStart) {
@@ -120,7 +154,35 @@ export class AnimationController {
       }
     }
 
-    // Update temporary shockwave rings & flashes
+    // Update detached real 3D piece parts (severed horse head, unhorsed rider, etc.)
+    for (let i = this.flyingParts.length - 1; i >= 0; i--) {
+      const f = this.flyingParts[i];
+      f.age += dt;
+      if (f.age >= f.life) {
+        this.board.fxGroup.remove(f.obj);
+        this.flyingParts.splice(i, 1);
+        continue;
+      }
+      f.vel.y -= 16.5 * dt;
+      f.obj.position.addScaledVector(f.vel, dt);
+      f.obj.rotation.x += f.angVel.x * dt;
+      f.obj.rotation.y += f.angVel.y * dt;
+      f.obj.rotation.z += f.angVel.z * dt;
+      if (f.obj.position.y < f.floorY) {
+        f.obj.position.y = f.floorY;
+        f.vel.y = Math.abs(f.vel.y) * 0.44;
+        f.vel.x *= 0.72;
+        f.vel.z *= 0.72;
+        f.angVel.multiplyScalar(0.74);
+      }
+      const fadeStart = f.life * 0.72;
+      if (f.age > fadeStart) {
+        const ratio = 1 - (f.age - fadeStart) / (f.life - fadeStart);
+        f.obj.scale.setScalar(Math.max(0.01, ratio));
+      }
+    }
+
+    // Update temporary slash arcs, shockwave dust rings & flashes
     for (let i = this.tempFx.length - 1; i >= 0; i--) {
       const fx = this.tempFx[i];
       fx.age += dt;
@@ -140,25 +202,24 @@ export class AnimationController {
     });
   }
 
-  // --- REUSABLE VFX SPAWNERS ---
+  // --- MEDIEVAL VFX SPAWNERS ---
 
-  _spawnSparks(origin, count, colorHex, opts = {}) {
+  _spawnSparks(origin, count, colorHex = '#ffcb6b', opts = {}) {
     const {
-      speedMin = 2.0,
-      speedMax = 6.5,
-      upBias = 2.5,
-      gravity = -9.5,
-      size = 0.08,
-      lifeMin = 0.45,
-      lifeMax = 0.95,
+      speedMin = 2.2,
+      speedMax = 6.8,
+      upBias = 2.4,
+      gravity = -11.5,
+      size = 0.06,
+      lifeMin = 0.3,
+      lifeMax = 0.7,
       bounce = true,
-      swirl = 0,
     } = opts;
 
     for (let i = 0; i < count; i++) {
-      const geo = new THREE.OctahedronGeometry(size * (0.65 + Math.random() * 0.7), 0);
+      const geo = new THREE.OctahedronGeometry(size * (0.6 + Math.random() * 0.7), 0);
       const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
+        color: i % 3 === 0 ? '#fff2cc' : colorHex,
         transparent: true,
         opacity: 1,
         blending: THREE.AdditiveBlending,
@@ -166,7 +227,7 @@ export class AnimationController {
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(origin).add(
-        new THREE.Vector3((Math.random() - 0.5) * 0.35, Math.random() * 0.4, (Math.random() - 0.5) * 0.35)
+        new THREE.Vector3((Math.random() - 0.5) * 0.25, Math.random() * 0.25, (Math.random() - 0.5) * 0.25)
       );
       this.board.fxGroup.add(mesh);
 
@@ -174,7 +235,7 @@ export class AnimationController {
       const spd = speedMin + Math.random() * (speedMax - speedMin);
       const vel = new THREE.Vector3(
         Math.cos(theta) * spd,
-        upBias + Math.random() * (speedMax * 0.75),
+        upBias + Math.random() * (speedMax * 0.65),
         Math.sin(theta) * spd
       );
       this.particles.push({
@@ -186,16 +247,88 @@ export class AnimationController {
         startScale: 1,
         startOpacity: 1,
         bounce,
-        swirl,
-        center: origin.clone(),
+      });
+    }
+  }
+
+  /** Soft medieval stone dust / smoke cloud burst */
+  _spawnDust(origin, count = 14, colorHex = '#b8afa0') {
+    for (let i = 0; i < count; i++) {
+      const r = 0.09 + Math.random() * 0.1;
+      const geo = new THREE.DodecahedronGeometry(r, 0);
+      const mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness: 0.95,
+        metalness: 0,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(
+        origin.x + (Math.random() - 0.5) * 0.45,
+        Math.max(0.08, origin.y + Math.random() * 0.22),
+        origin.z + (Math.random() - 0.5) * 0.45
+      );
+      this.board.fxGroup.add(mesh);
+
+      const theta = Math.random() * Math.PI * 2;
+      const spd = 0.9 + Math.random() * 2.2;
+      this.particles.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(theta) * spd, 0.7 + Math.random() * 1.4, Math.sin(theta) * spd),
+        gravity: -0.6,
+        drag: 2.0,
+        age: 0,
+        life: 0.48 + Math.random() * 0.35,
+        startScale: 1,
+        startOpacity: 0.52,
+        bounce: false,
+        grow: true,
+      });
+    }
+  }
+
+  /** Flying oak wood splinters (for jousting lances & shields) */
+  _spawnWoodSplinters(origin, count = 14, impulseDir = null) {
+    for (let i = 0; i < count; i++) {
+      const sx = 0.03 + Math.random() * 0.03;
+      const sy = 0.16 + Math.random() * 0.22;
+      const sz = 0.03 + Math.random() * 0.03;
+      const geo = new THREE.BoxGeometry(sx, sy, sz);
+      const mat = new THREE.MeshStandardMaterial({
+        color: i % 3 === 0 ? '#7a5230' : '#4f321c',
+        roughness: 0.85,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(origin).add(
+        new THREE.Vector3((Math.random() - 0.5) * 0.3, Math.random() * 0.4, (Math.random() - 0.5) * 0.3)
+      );
+      this.board.fxGroup.add(mesh);
+
+      const theta = Math.random() * Math.PI * 2;
+      const spd = 2.5 + Math.random() * 4.5;
+      const vel = new THREE.Vector3(Math.cos(theta) * spd, 3.0 + Math.random() * 3.8, Math.sin(theta) * spd);
+      if (impulseDir) vel.addScaledVector(impulseDir, 3.2);
+
+      this.debris.push({
+        mesh,
+        vel,
+        angVel: new THREE.Vector3((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18),
+        halfSize: 0.04,
+        age: 0,
+        life: 0.85 + Math.random() * 0.45,
       });
     }
   }
 
   _spawnDebris(origin, victimColor, count, impulseDir = null, opts = {}) {
-    const { speed = 4.8, upSpeed = 5.4, accentGlow = null, chunkScale = 1.0 } = opts;
-    const baseColor = victimColor === 'w' ? '#ece2ce' : '#262b36';
-    const trimColor = victimColor === 'w' ? '#dfba59' : '#cf7948';
+    const { speed = 4.6, upSpeed = 5.2, chunkScale = 1.0 } = opts;
+    const baseColor = victimColor === 'w' ? '#d4b380' : '#3d2415';
+    const trimColor = victimColor === 'w' ? '#c89c48' : '#b57242';
 
     for (let i = 0; i < count; i++) {
       const isTrim = i % 4 === 0;
@@ -206,9 +339,7 @@ export class AnimationController {
       const mat = new THREE.MeshStandardMaterial({
         color: isTrim ? trimColor : baseColor,
         roughness: isTrim ? 0.25 : 0.35,
-        metalness: isTrim ? 0.82 : 0.12,
-        emissive: accentGlow ? new THREE.Color(accentGlow) : new THREE.Color(0x000000),
-        emissiveIntensity: accentGlow ? 0.7 : 0,
+        metalness: isTrim ? 0.84 : 0.12,
         transparent: true,
         opacity: 1,
       });
@@ -247,13 +378,13 @@ export class AnimationController {
     }
   }
 
-  _spawnShockwaveRing(pos, colorHex, maxRadius = 2.4, life = 0.55, yOffset = 0.05) {
-    const geo = new THREE.RingGeometry(0.18, 0.34, 42);
+  _spawnShockwaveRing(pos, colorHex = '#e6c88a', maxRadius = 2.1, life = 0.48, yOffset = 0.05) {
+    const geo = new THREE.RingGeometry(0.18, 0.3, 40);
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -269,7 +400,7 @@ export class AnimationController {
       update: (t) => {
         const s = 0.4 + easeOutCubic(t) * (maxRadius / 0.3);
         mesh.scale.set(s, s, 1);
-        mat.opacity = (1 - t) * 0.92;
+        mat.opacity = (1 - t) * 0.78;
       },
       dispose: () => {
         geo.dispose();
@@ -278,8 +409,8 @@ export class AnimationController {
     });
   }
 
-  _spawnFlashLight(pos, colorHex, intensity = 28, life = 0.45) {
-    const light = new THREE.PointLight(colorHex, intensity, 12, 1.6);
+  _spawnFlashLight(pos, colorHex = '#ffbe66', intensity = 24, life = 0.35) {
+    const light = new THREE.PointLight(colorHex, intensity, 10, 1.6);
     light.position.copy(pos).add(new THREE.Vector3(0, 1.0, 0));
     this.board.fxGroup.add(light);
     this.tempFx.push({
@@ -287,24 +418,25 @@ export class AnimationController {
       age: 0,
       life,
       update: (t) => {
-        light.intensity = intensity * Math.pow(1 - t, 1.8);
+        light.intensity = intensity * Math.pow(1 - t, 2.0);
       },
       dispose: () => {},
     });
   }
 
-  _spawnSlashArc(center, colorHex, rotX, rotY, rotZ, life = 0.38) {
-    const geo = new THREE.RingGeometry(0.45, 0.95, 28, 1, 0, Math.PI * 1.15);
+  /** Crisp metallic steel blade trail arc */
+  _spawnSteelSlash(center, rotX, rotY, rotZ, colorHex = '#f5e6c8', life = 0.28) {
+    const geo = new THREE.RingGeometry(0.55, 0.88, 28, 1, 0, Math.PI * 0.95);
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(center).add(new THREE.Vector3(0, 0.72, 0));
+    mesh.position.copy(center).add(new THREE.Vector3(0, 0.82, 0));
     mesh.rotation.set(rotX, rotY, rotZ);
     this.board.fxGroup.add(mesh);
 
@@ -313,10 +445,10 @@ export class AnimationController {
       age: 0,
       life,
       update: (t) => {
-        mesh.rotation.z += 0.24;
-        const s = 0.65 + easeOutCubic(t) * 1.15;
+        mesh.rotation.z += 0.22;
+        const s = 0.7 + easeOutCubic(t) * 0.85;
         mesh.scale.setScalar(s);
-        mat.opacity = (1 - t) * 0.95;
+        mat.opacity = (1 - t) * 0.85;
       },
       dispose: () => {
         geo.dispose();
@@ -325,56 +457,97 @@ export class AnimationController {
     });
   }
 
-  _createLightningBolt(startVec, endVec, colorHex = '#7ce4ff', branches = 2) {
-    const group = new THREE.Group();
-    const buildSegment = (a, b, jitter, radius) => {
-      const pts = [];
-      const steps = 11;
-      for (let i = 0; i <= steps; i++) {
-        const f = i / steps;
-        const p = new THREE.Vector3().lerpVectors(a, b, f);
-        if (i > 0 && i < steps) {
-          p.x += (Math.random() - 0.5) * jitter;
-          p.z += (Math.random() - 0.5) * jitter;
-        }
-        pts.push(p);
-      }
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const geo = new THREE.TubeGeometry(curve, 20, radius, 6, false);
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 0.96,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      group.add(new THREE.Mesh(geo, mat));
-      return pts;
-    };
+  /**
+   * Detach a real 3D sub-group from a victim piece (e.g., the Knight's horse head
+   * or mounted armored rider) and launch it spinning & bouncing across the wooden board!
+   */
+  _detachAndLaunchPart(part, launchVel, angVel = null, life = 1.65, floorY = 0.22) {
+    if (!part || !part.parent) return false;
+    part.updateWorldMatrix(true, false);
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    const worldScale = new THREE.Vector3();
+    part.matrixWorld.decompose(worldPos, worldQuat, worldScale);
 
-    const mainPts = buildSegment(startVec, endVec, 1.35, 0.085);
-    // White-hot inner core
-    const coreCurve = new THREE.CatmullRomCurve3(mainPts);
-    const coreGeo = new THREE.TubeGeometry(coreCurve, 20, 0.036, 5, false);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      transparent: true,
-      opacity: 1,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    part.parent.remove(part);
+    this.board.fxGroup.add(part);
+    part.position.copy(worldPos);
+    part.quaternion.copy(worldQuat);
+    part.scale.copy(worldScale);
+
+    this.flyingParts.push({
+      obj: part,
+      vel: launchVel.clone(),
+      angVel:
+        angVel ||
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 10,
+          (Math.random() - 0.5) * 14
+        ),
+      floorY,
+      age: 0,
+      life,
     });
-    group.add(new THREE.Mesh(coreGeo, coreMat));
+    return true;
+  }
 
-    // Forked side branches
-    for (let b = 0; b < branches; b++) {
-      const idx = 3 + Math.floor(Math.random() * 5);
-      const from = mainPts[idx];
-      const to = from.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2.2, -2.5 - Math.random() * 2, (Math.random() - 0.5) * 2.2));
-      to.y = Math.max(0.05, to.y);
-      buildSegment(from, to, 0.65, 0.04);
+  /** Helper: slice the victim's real head off and launch it bouncing across the oak board */
+  _beheadVictim(victim, flatDir) {
+    const head = victim?.userData?.headGroup;
+    if (!head || !head.parent) return false;
+    const side = new THREE.Vector3(-flatDir.z, 0, flatDir.x);
+    const vel = flatDir
+      .clone()
+      .multiplyScalar(2.6)
+      .addScaledVector(side, 2.2 + Math.random() * 1.4)
+      .add(new THREE.Vector3(0, 5.2, 0));
+    return this._detachAndLaunchPart(head, vel, new THREE.Vector3(11, 6, -9), 1.8, 0.24);
+  }
+
+  /** Helper: knock the armored rider off the Knight's warhorse */
+  _unhorseRider(victim, flatDir) {
+    const rider = victim?.userData?.riderGroup;
+    if (!rider || !rider.parent) return false;
+    const side = new THREE.Vector3(-flatDir.z, 0, flatDir.x);
+    const vel = flatDir
+      .clone()
+      .multiplyScalar(4.2)
+      .addScaledVector(side, -1.8)
+      .add(new THREE.Vector3(0, 5.8, 0));
+    return this._detachAndLaunchPart(rider, vel, new THREE.Vector3(-10, 8, 9), 1.75, 0.22);
+  }
+
+  /** Subtle crimson medieval impact sparks */
+  _spawnCrimsonBurst(origin, count = 16) {
+    for (let i = 0; i < count; i++) {
+      const geo = new THREE.DodecahedronGeometry(0.045 + Math.random() * 0.04, 0);
+      const mat = new THREE.MeshStandardMaterial({
+        color: i % 2 === 0 ? '#8c1418' : '#b81d24',
+        roughness: 0.45,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(origin).add(
+        new THREE.Vector3((Math.random() - 0.5) * 0.22, Math.random() * 0.25, (Math.random() - 0.5) * 0.22)
+      );
+      this.board.fxGroup.add(mesh);
+
+      const theta = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.8;
+      this.particles.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(theta) * spd, 2.0 + Math.random() * 3.2, Math.sin(theta) * spd),
+        gravity: -13.5,
+        age: 0,
+        life: 0.45 + Math.random() * 0.35,
+        startScale: 1,
+        startOpacity: 0.92,
+        bounce: true,
+      });
     }
-
-    return group;
   }
 
   _disposeGroup(grp) {
@@ -435,51 +608,52 @@ export class AnimationController {
       }
       return false;
     });
-    this._spawnShockwaveRing(kTo, '#f2cc66', 1.4, 0.45);
+    this._spawnShockwaveRing(kTo, '#e8c468', 1.4, 0.45);
   }
 
   async animatePromotion(sq, newType, color) {
     const pos = squareToWorld(sq);
     soundEngine.playPromote();
-    this._spawnFlashLight(pos, '#ffe07a', 26, 0.7);
-    this._spawnShockwaveRing(pos, '#ffd452', 2.2, 0.65);
-    this._spawnSparks(pos.clone().add(new THREE.Vector3(0, 0.4, 0)), 36, '#ffe17d', {
-      speedMin: 0.6,
-      speedMax: 2.2,
-      upBias: 3.5,
-      gravity: 1.5,
-      size: 0.08,
-      bounce: false,
-      swirl: 6.5,
+    this._spawnFlashLight(pos, '#ffcb66', 24, 0.65);
+    this._spawnShockwaveRing(pos, '#e0b354', 2.0, 0.6);
+    this._spawnSparks(pos.clone().add(new THREE.Vector3(0, 0.55, 0)), 32, '#ffd478', {
+      speedMin: 0.8,
+      speedMax: 2.6,
+      upBias: 3.2,
+      gravity: -4.5,
+      size: 0.065,
+      bounce: true,
     });
 
-    const beamGeo = new THREE.CylinderGeometry(0.42, 0.52, 8.5, 24, 1, true);
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: '#ffdf78',
+    // Descending gilded medieval coronet ring (replaces sci-fi light beam)
+    const crownGeo = new THREE.TorusGeometry(0.46, 0.045, 10, 28);
+    const crownMat = new THREE.MeshStandardMaterial({
+      color: '#e5be62',
+      roughness: 0.28,
+      metalness: 0.9,
       transparent: true,
-      opacity: 0.55,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+      opacity: 1,
     });
-    const beam = new THREE.Mesh(beamGeo, beamMat);
-    beam.position.set(pos.x, 4.25, pos.z);
-    this.board.fxGroup.add(beam);
+    const crownRing = new THREE.Mesh(crownGeo, crownMat);
+    crownRing.rotation.x = Math.PI / 2;
+    crownRing.position.set(pos.x, 2.6, pos.z);
+    this.board.fxGroup.add(crownRing);
 
     let swapped = false;
     await this._runTask((elapsed) => {
       const t = clamp01(elapsed / 0.65);
-      beam.rotation.y += 0.14;
-      beamMat.opacity = Math.sin(t * Math.PI) * 0.65;
-      beam.scale.set(1 - t * 0.4, 1, 1 - t * 0.4);
-      if (t >= 0.45 && !swapped) {
+      crownRing.position.y = 2.6 - easeOutCubic(t) * 1.9;
+      crownRing.rotation.z += 0.14;
+      crownMat.opacity = t < 0.7 ? 1 : (1 - (t - 0.7) / 0.3);
+      if (t >= 0.48 && !swapped) {
         swapped = true;
         this.board.spawnPieceAt(newType, color, sq);
+        this._spawnDust(pos, 10, '#c7b89c');
       }
       if (t >= 1) {
-        this.board.fxGroup.remove(beam);
-        beamGeo.dispose();
-        beamMat.dispose();
+        this.board.fxGroup.remove(crownRing);
+        crownGeo.dispose();
+        crownMat.dispose();
         return true;
       }
       return false;
@@ -487,57 +661,101 @@ export class AnimationController {
   }
 
   // =========================================================================
-  // THE 6 UNIQUE CINEMATIC CAPTURE ANIMATIONS
+  // DISPATCHER: 8 SPECIAL MATCHUP DUELS + 6 UNIQUE MEDIEVAL PIECE CAPTURES
   // =========================================================================
 
-  /**
-   * Play the bespoke capture sequence based on the attacking piece's type!
-   * Handles both standard captures and en passant (victimSquare !== landingSquare).
-   */
-  async animateCapture({ attackerMesh, attackerType, victimMesh, victimColor, landingSq, victimSq }) {
+  async animateCapture({ attackerMesh, attackerType, victimMesh, victimType, victimColor, landingSq, victimSq }) {
     const startPos = attackerMesh.position.clone();
     const victimPos = squareToWorld(victimSq);
     const landingPos = squareToWorld(landingSq);
     const origRotY = attackerMesh.rotation.y;
+    const vType = victimType || victimMesh?.userData?.pieceType || 'p';
+    const matchupKey = `${attackerType}_x_${vType}`;
+    const specialInfo = MATCHUP_TITLES[matchupKey];
 
-    const info = CAPTURE_TITLES[attackerType] || CAPTURE_TITLES.p;
     if (this.onBanner) {
-      this.onBanner(info.name, `${attackerType.toUpperCase()} CAPTURE`, info.color);
+      if (specialInfo) {
+        this.onBanner(
+          specialInfo.name,
+          `${PIECE_NAMES[attackerType]} × ${PIECE_NAMES[vType]} · SPECIAL DUEL`,
+          specialInfo.color
+        );
+      } else {
+        const info = CAPTURE_TITLES[attackerType] || CAPTURE_TITLES.p;
+        this.onBanner(info.name, `${PIECE_NAMES[attackerType]} CAPTURE`, info.color);
+      }
     }
 
-    // Swing camera to an exciting action angle overlooking the clash
-    const midpoint = startPos.clone().lerp(victimPos, 0.65);
+    const midpoint = startPos.clone().lerp(victimPos, 0.6);
     this.board.beginCinematicFocus(midpoint, startPos, this.cinematicCamera);
 
+    const ctx = {
+      attacker: attackerMesh,
+      victim: victimMesh,
+      attackerColor: attackerMesh.userData?.color || (victimColor === 'w' ? 'b' : 'w'),
+      victimColor,
+      startPos,
+      victimPos,
+      landingPos,
+      origRotY,
+    };
+
     try {
-      switch (attackerType) {
-        case 'p':
-          await this._capturePawn(attackerMesh, victimMesh, victimColor, startPos, victimPos, landingPos, origRotY);
+      // 1. Check for bespoke piece-vs-piece medieval duel first!
+      switch (matchupKey) {
+        case 'b_x_n':
+          await this._duelBishopTakesKnight(ctx);
           break;
-        case 'n':
-          await this._captureKnight(attackerMesh, victimMesh, victimColor, startPos, victimPos, landingPos, origRotY);
+        case 'n_x_n':
+          await this._duelKnightJoust(ctx);
           break;
-        case 'b':
-          await this._captureBishop(attackerMesh, victimMesh, victimColor, startPos, victimPos, landingPos, origRotY);
+        case 'q_x_q':
+          await this._duelQueenSwordfight(ctx);
           break;
-        case 'r':
-          await this._captureRook(attackerMesh, victimMesh, victimColor, startPos, victimPos, landingPos, origRotY);
+        case 'p_x_q':
+          await this._duelPawnCrossbowQueen(ctx);
           break;
-        case 'q':
-          await this._captureQueen(attackerMesh, victimMesh, victimColor, startPos, victimPos, landingPos, origRotY);
+        case 'r_x_n':
+          await this._duelRookPortcullisKnight(ctx);
           break;
-        case 'k':
-          await this._captureKing(attackerMesh, victimMesh, victimColor, startPos, victimPos, landingPos, origRotY);
+        case 'n_x_q':
+          await this._duelKnightSabreQueen(ctx);
+          break;
+        case 'k_x_q':
+          await this._duelKingVsQueen(ctx);
+          break;
+        case 'b_x_r':
+          await this._duelBishopFireRook(ctx);
           break;
         default:
-          await this._capturePawn(attackerMesh, victimMesh, victimColor, startPos, victimPos, landingPos, origRotY);
+          // 2. Otherwise play the attacking piece's signature medieval weapon capture!
+          switch (attackerType) {
+            case 'p':
+              await this._capturePawn(ctx);
+              break;
+            case 'n':
+              await this._captureKnight(ctx);
+              break;
+            case 'b':
+              await this._captureBishop(ctx);
+              break;
+            case 'r':
+              await this._captureRook(ctx);
+              break;
+            case 'q':
+              await this._captureQueen(ctx);
+              break;
+            case 'k':
+              await this._captureKing(ctx);
+              break;
+            default:
+              await this._capturePawn(ctx);
+          }
       }
     } finally {
-      // Ensure attacker rests cleanly on landing square with original orientation
       attackerMesh.position.copy(landingPos);
       attackerMesh.rotation.set(0, origRotY, 0);
       attackerMesh.scale.set(1, 1, 1);
-      // Ensure victim is removed from scene
       if (victimMesh && victimMesh.parent) {
         victimMesh.parent.remove(victimMesh);
       }
@@ -545,112 +763,104 @@ export class AnimationController {
     }
   }
 
+  // =========================================================================
+  // THE 6 SIGNATURE MEDIEVAL CAPTURE ANIMATIONS
+  // =========================================================================
+
   /**
-   * 1. PAWN — Vanguard Shield-Bash & Spear Lunge
-   * Braces behind a glowing energy buckler + radiant lance, dashes forward,
-   * uppercut-launches the enemy tumbling off the board in slow-motion spin!
+   * 1. PAWN — Pike & Shield Wall Thrust
+   * Raises an iron-rimmed heater shield and levels a steel halberd/pike,
+   * shield-bashes the foe with sparks, then thrusts upward launching the victim!
    */
-  async _capturePawn(attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY) {
+  async _capturePawn({ attacker, victim, attackerColor, victimColor, startPos, victimPos, landingPos, origRotY }) {
     const dir = new THREE.Vector3().subVectors(victimPos, startPos);
     const yaw = Math.atan2(dir.x, dir.z);
     const flatDir = dir.clone().setY(0).normalize();
 
-    // Build glowing energy shield & spear attached to pawn
+    const shield = createShield({ accentHex: attackerColor === 'w' ? '#1f4e8c' : '#8f1d28', scale: 0.92 });
+    shield.position.set(-0.28, 0.56, 0.24);
+    const halberd = createHalberd();
+    halberd.position.set(0.28, 0.54, 0.16);
+    halberd.rotation.x = Math.PI * 0.42;
+
     const gear = new THREE.Group();
-    const shieldGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.06, 6);
-    const shieldMat = new THREE.MeshBasicMaterial({
-      color: '#3ce0ff',
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-    });
-    const shield = new THREE.Mesh(shieldGeo, shieldMat);
-    shield.rotation.x = Math.PI / 2;
-    shield.position.set(-0.22, 0.52, 0.28);
-    gear.add(shield);
-
-    const spearGeo = new THREE.ConeGeometry(0.08, 1.35, 8);
-    const spearMat = new THREE.MeshBasicMaterial({
-      color: '#a8f4ff',
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-    });
-    const spear = new THREE.Mesh(spearGeo, spearMat);
-    spear.rotation.x = Math.PI / 2;
-    spear.position.set(0.22, 0.56, 0.55);
-    gear.add(spear);
-
-    const glow = new THREE.PointLight('#47e1ff', 8, 5);
-    glow.position.set(0, 0.7, 0.4);
-    gear.add(glow);
-
+    gear.add(shield, halberd);
     gear.scale.setScalar(0.01);
     attacker.add(gear);
 
     soundEngine.playPawnCapture('windup');
-    let impacted = false;
-    const launchVel = flatDir.clone().multiplyScalar(6.5).add(new THREE.Vector3(0, 7.6, 0));
+    let bashed = false;
+    let thrustHit = false;
+    const launchVel = flatDir.clone().multiplyScalar(5.8).add(new THREE.Vector3(0, 6.8, 0));
     const vPos = victim.position.clone();
 
     await this._runTask((elapsed, dt) => {
-      // Phase 1: Brace & manifest energy shield + spear (0..0.42s)
-      if (elapsed < 0.42) {
-        const t = easeOutCubic(elapsed / 0.42);
+      // Phase 1: Raise heater shield & level halberd (0..0.38s)
+      if (elapsed < 0.38) {
+        const t = easeOutCubic(elapsed / 0.38);
         attacker.rotation.y = yaw;
-        attacker.rotation.x = -0.26 * t;
+        attacker.rotation.x = -0.18 * t;
         gear.scale.setScalar(0.01 + t * 0.99);
-        attacker.position.copy(startPos).addScaledVector(flatDir, -0.24 * t);
+        attacker.position.copy(startPos).addScaledVector(flatDir, -0.18 * t);
         return false;
       }
 
-      // Phase 2: Explosive spear lunge (0.42..0.70s)
-      if (elapsed < 0.70) {
-        const t = easeInCubic((elapsed - 0.42) / 0.28);
-        const targetLunge = startPos.clone().lerp(victimPos, 0.88);
-        attacker.position.lerpVectors(startPos.clone().addScaledVector(flatDir, -0.24), targetLunge, t);
-        attacker.position.y = BOARD_Y + Math.sin(t * Math.PI) * 0.25;
-        attacker.rotation.x = -0.26 + t * 0.62;
-        spear.position.z = 0.55 + t * 0.45;
+      // Phase 2: Shield-bash advance (0.38..0.68s)
+      if (elapsed < 0.68) {
+        const t = easeInCubic((elapsed - 0.38) / 0.3);
+        const bashPos = startPos.clone().lerp(victimPos, 0.62);
+        attacker.position.lerpVectors(startPos.clone().addScaledVector(flatDir, -0.18), bashPos, t);
+        shield.position.z = 0.24 + t * 0.22;
+        halberd.position.z = 0.16 - t * 0.2;
         return false;
       }
 
-      // Trigger impact once
-      if (!impacted) {
-        impacted = true;
-        soundEngine.playPawnCapture('impact');
+      if (!bashed) {
+        bashed = true;
+        soundEngine.playShieldBash();
+        this.board.addScreenShake(0.2);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.55, 0)), 18, '#ffbe55');
+        this._spawnDust(victimPos, 8);
+      }
+
+      // Phase 3: Halberd pike thrust & upward cleave (0.68..0.94s)
+      if (elapsed < 0.94) {
+        const t = easeOutCubic((elapsed - 0.68) / 0.26);
+        const bashPos = startPos.clone().lerp(victimPos, 0.62);
+        const strikePos = startPos.clone().lerp(victimPos, 0.84);
+        attacker.position.lerpVectors(bashPos, strikePos, t);
+        attacker.rotation.x = -0.18 + t * 0.48;
+        halberd.position.z = -0.04 + t * 0.72;
+        halberd.rotation.x = Math.PI * 0.42 - t * 0.35;
+        victim.rotation.x = -0.25 * t;
+        return false;
+      }
+
+      if (!thrustHit) {
+        thrustHit = true;
+        soundEngine.playSwordClash(1.1);
         this.board.addScreenShake(0.32);
-        this._spawnFlashLight(victimPos, '#47e8ff', 28, 0.42);
-        this._spawnShockwaveRing(victimPos, '#5ceeff', 2.0, 0.48, 0.35);
-        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.55, 0)), 36, '#7bf3ff', {
-          speedMin: 2.5,
-          speedMax: 7.2,
-          upBias: 3.5,
-          size: 0.08,
-        });
-        this._spawnDebris(victimPos, victimColor, 8, flatDir, { speed: 3.2, upSpeed: 4.5, accentGlow: '#3adfff' });
+        this._spawnFlashLight(victimPos, '#ffbe66', 24, 0.32);
+        this._spawnSteelSlash(victimPos, 0.3, yaw, -0.4, '#f8e6c2', 0.26);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.65, 0)), 28, '#ffc864');
+        this._spawnDebris(victimPos, victimColor, 10, flatDir, { speed: 3.4, upSpeed: 4.5 });
       }
 
-      // Phase 3: Victim uppercut tumble off the board + Pawn steps cleanly to landing square (0.70..1.52s)
-      const t3 = clamp01((elapsed - 0.70) / 0.82);
-      // Physics flight for launched victim
-      launchVel.y -= 15.0 * dt;
+      // Phase 4: Victim tumbles away & Pawn marches onto square (0.94..1.65s)
+      const t4 = clamp01((elapsed - 0.94) / 0.71);
+      launchVel.y -= 15.5 * dt;
       vPos.addScaledVector(launchVel, dt);
       victim.position.copy(vPos);
-      victim.rotation.x += 11.5 * dt;
-      victim.rotation.z += 7.5 * dt;
-      const vScale = Math.max(0.01, 1 - Math.max(0, (t3 - 0.45) / 0.55));
-      victim.scale.setScalar(vScale);
+      victim.rotation.x += 10.5 * dt;
+      victim.rotation.z += 6.5 * dt;
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t4 - 0.42) / 0.58)));
 
-      // Attacker settles onto final landing square and dismisses energy gear
-      const settleT = easeOutBack(clamp01(t3 * 1.35));
-      const strikePos = startPos.clone().lerp(victimPos, 0.88);
-      attacker.position.lerpVectors(strikePos, landingPos, clamp01(t3 * 1.4));
-      attacker.position.y = BOARD_Y;
-      attacker.rotation.x = 0.36 * (1 - clamp01(settleT));
-      gear.scale.setScalar(Math.max(0.001, 1 - t3 * 2.2));
+      const strikePos = startPos.clone().lerp(victimPos, 0.84);
+      attacker.position.lerpVectors(strikePos, landingPos, easeOutCubic(clamp01(t4 * 1.4)));
+      attacker.rotation.x = 0.3 * (1 - clamp01(t4 * 1.6));
+      gear.scale.setScalar(Math.max(0.001, 1 - Math.max(0, (t4 - 0.35) * 1.8)));
 
-      if (t3 >= 1) {
+      if (t4 >= 1) {
         attacker.remove(gear);
         this._disposeGroup(gear);
         return true;
@@ -660,108 +870,265 @@ export class AnimationController {
   }
 
   /**
-   * 2. KNIGHT — Phantom Cavalry Leap & Hoof-Slam Shockwave
-   * Rears up with spectral violet fire, launches into a towering corkscrew leap
-   * leaving glowing comet trails, then meteor-slams straight down shattering the victim!
+   * 2. KNIGHT — Tournament Lance Charge
+   * Lowers a striped wooden jousting lance with steel vamplate, rears up,
+   * gallops in a thundering charge arc, and splinters the lance through the foe!
    */
-  async _captureKnight(attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY) {
+  async _captureKnight({ attacker, victim, attackerColor, victimColor, startPos, victimPos, landingPos, origRotY }) {
     const dir = new THREE.Vector3().subVectors(victimPos, startPos);
     const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+
+    const lance = createJoustingLance(attackerColor === 'w' ? '#d9b452' : '#9c242e');
+    lance.position.set(0.28, 0.62, 0.05);
+    lance.rotation.x = -0.35;
+    lance.scale.setScalar(0.01);
+    attacker.add(lance);
+
+    const shield = createShield({ accentHex: attackerColor === 'w' ? '#234c8a' : '#8f1d28', scale: 0.9 });
+    shield.position.set(-0.28, 0.62, 0.16);
+    shield.rotation.y = -0.3;
+    shield.scale.setScalar(0.01);
+    attacker.add(shield);
+
     soundEngine.playKnightCapture('windup');
-
-    const auraLight = new THREE.PointLight('#b066ff', 10, 6);
-    auraLight.position.set(0, 0.6, 0);
-    attacker.add(auraLight);
-
     let impacted = false;
-    let trailTimer = 0;
+    let dustTimer = 0;
 
     await this._runTask((elapsed, dt) => {
-      // Phase 1: Rear up dramatically (0..0.38s)
-      if (elapsed < 0.38) {
-        const t = easeOutCubic(elapsed / 0.38);
+      // Phase 1: Warhorse rears up & couches jousting lance (0..0.44s)
+      if (elapsed < 0.44) {
+        const t = easeOutCubic(elapsed / 0.44);
         attacker.rotation.y = yaw;
-        attacker.rotation.x = -0.58 * t;
-        attacker.position.y = BOARD_Y + 0.14 * t;
-        trailTimer += dt;
-        if (trailTimer > 0.07) {
-          trailTimer = 0;
-          this._spawnSparks(attacker.position.clone().add(new THREE.Vector3(0, 0.15, 0)), 4, '#c77dff', {
-            speedMin: 0.4,
-            speedMax: 1.5,
-            upBias: 1.8,
-            gravity: -2,
-            size: 0.06,
-            lifeMin: 0.25,
-            lifeMax: 0.45,
-          });
+        attacker.rotation.x = -0.46 * t;
+        attacker.position.y = BOARD_Y + 0.18 * t;
+        lance.scale.setScalar(0.01 + t * 0.99);
+        shield.scale.setScalar(0.01 + t * 0.99);
+        lance.rotation.x = -0.35 + t * 0.35;
+        return false;
+      }
+
+      // Phase 2: Thundering cavalry charge & lance skewering (0.44..0.88s)
+      if (elapsed < 0.88) {
+        const t = clamp01((elapsed - 0.44) / 0.44);
+        const e = easeInCubic(t);
+        attacker.position.lerpVectors(startPos, landingPos, e);
+        // Galloping stride hop
+        attacker.position.y = BOARD_Y + Math.abs(Math.sin(t * Math.PI * 2.5)) * 0.55;
+        attacker.rotation.x = -0.46 + t * 0.72;
+
+        dustTimer += dt;
+        if (dustTimer > 0.06) {
+          dustTimer = 0;
+          this._spawnDust(attacker.position.clone(), 3, '#c2b8a3');
         }
         return false;
       }
 
-      // Phase 2: Towering corkscrew meteor leap (0.38..0.94s)
-      if (elapsed < 0.94) {
-        const t = clamp01((elapsed - 0.38) / 0.56);
-        const e = easeInOutCubic(t);
-        attacker.position.lerpVectors(startPos, landingPos, e);
-        // Steep meteor dive at end
-        const arc = Math.sin(t * Math.PI) * 3.85;
-        attacker.position.y = BOARD_Y + arc;
-        attacker.rotation.y = yaw + t * Math.PI * 2;
-        attacker.rotation.x = -0.58 + t * 1.15;
+      if (!impacted) {
+        impacted = true;
+        soundEngine.playKnightCapture('impact');
+        this.board.addScreenShake(0.55);
+        this._spawnFlashLight(victimPos, '#ffbd59', 30, 0.4);
+        this._spawnShockwaveRing(victimPos, '#e6b868', 2.6, 0.5, 0.07);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.65, 0)), 34, '#ffca6b');
+        this._spawnWoodSplinters(victimPos.clone().add(new THREE.Vector3(0, 0.65, 0)), 18, flatDir);
+        this._spawnDust(victimPos, 14);
+        this._spawnDebris(victimPos, victimColor, 20, flatDir, { speed: 5.4, upSpeed: 5.8 });
+        victim.visible = false;
+        lance.visible = false;
+      }
 
-        // Spectral comet trail behind Knight
+      // Phase 3: Reins pull back & settle cleanly (0.88..1.52s)
+      const t3 = clamp01((elapsed - 0.88) / 0.64);
+      const recoil = Math.sin(clamp01(t3 * 2) * Math.PI) * 0.2;
+      attacker.position.copy(landingPos).addScaledVector(flatDir, recoil);
+      attacker.position.y = BOARD_Y;
+      attacker.rotation.x = 0.26 * (1 - easeOutCubic(t3));
+      attacker.rotation.y = yaw + (origRotY - yaw) * easeInOutCubic(t3);
+      shield.scale.setScalar(Math.max(0.001, 1 - t3 * 2.0));
+
+      if (t3 >= 1) {
+        attacker.remove(lance);
+        attacker.remove(shield);
+        this._disposeGroup(lance);
+        this._disposeGroup(shield);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * 3. BISHOP — Inquisitor's Flanged Mace Smash
+   * Advances with a gilded medieval war mace, hoists it high overhead,
+   * and brings it crashing straight down onto the enemy with a crushing iron impact!
+   */
+  async _captureBishop({ attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const strikePos = victimPos.clone().addScaledVector(flatDir, -0.92);
+
+    const macePivot = new THREE.Group();
+    macePivot.position.set(0.32, 0.85, 0.12);
+    const mace = createWarMace();
+    macePivot.add(mace);
+    macePivot.scale.setScalar(0.01);
+    attacker.add(macePivot);
+
+    soundEngine.playBishopCapture('windup');
+    let smashed = false;
+
+    await this._runTask((elapsed) => {
+      // Phase 1: Stride into range & hoist flanged mace high overhead (0..0.56s)
+      if (elapsed < 0.56) {
+        const t = easeInOutCubic(elapsed / 0.56);
+        attacker.rotation.y = yaw;
+        attacker.position.lerpVectors(startPos, strikePos, t);
+        attacker.position.y = BOARD_Y + Math.sin(t * Math.PI) * 0.22;
+        macePivot.scale.setScalar(0.01 + easeOutCubic(clamp01(t * 1.6)) * 0.99);
+        // Wind up back overhead
+        macePivot.rotation.x = -0.95 * t;
+        attacker.rotation.x = -0.22 * t;
+        return false;
+      }
+
+      // Phase 2: Crushing downward overhead mace slam (0.56..0.78s)
+      if (elapsed < 0.78) {
+        const t = easeInCubic((elapsed - 0.56) / 0.22);
+        macePivot.rotation.x = -0.95 + t * 2.55;
+        attacker.rotation.x = -0.22 + t * 0.52;
+        return false;
+      }
+
+      if (!smashed) {
+        smashed = true;
+        soundEngine.playBishopCapture('impact');
+        this.board.addScreenShake(0.62);
+        this._spawnFlashLight(victimPos, '#ffcb6b', 34, 0.45);
+        this._spawnShockwaveRing(victimPos, '#e8c468', 2.8, 0.55, 0.06);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.45, 0)), 36, '#ffd275');
+        this._spawnDust(victimPos, 18, '#bdb4a4');
+        this._spawnDebris(victimPos, victimColor, 24, null, { speed: 4.8, upSpeed: 5.5, chunkScale: 1.05 });
+        victim.visible = false;
+      }
+
+      // Phase 3: Recover & claim the square (0.78..1.48s)
+      const t3 = clamp01((elapsed - 0.78) / 0.7);
+      const e3 = easeInOutCubic(t3);
+      attacker.position.lerpVectors(strikePos, landingPos, e3);
+      attacker.rotation.x = 0.3 * (1 - e3);
+      macePivot.rotation.x = 1.6 * (1 - e3 * 0.65);
+      macePivot.scale.setScalar(Math.max(0.001, 1 - Math.max(0, (t3 - 0.4) * 1.7)));
+
+      if (t3 >= 1) {
+        attacker.remove(macePivot);
+        this._disposeGroup(macePivot);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * 4. ROOK — Siege Catapult Barrage
+   * Deploys a wooden medieval mangonel catapult atop the tower battlements,
+   * launches a flaming iron-banded boulder in a high ballistic arc that demolishes
+   * the target, then rolls forward onto the ruined square!
+   */
+  async _captureRook({ attacker, victim, victimColor, startPos, victimPos, landingPos }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+
+    const { group: catapult, armPivot } = createSiegeCatapult();
+    catapult.position.set(0, 1.04, 0);
+    catapult.scale.setScalar(0.01);
+    attacker.add(catapult);
+
+    const boulder = createSiegeBoulder();
+    boulder.visible = false;
+    this.board.fxGroup.add(boulder);
+
+    soundEngine.playRookCapture('windup');
+    let launched = false;
+    let impacted = false;
+    let trailTimer = 0;
+
+    const launchOrigin = startPos.clone().add(new THREE.Vector3(0, 2.05, 0));
+    const impactTarget = victimPos.clone().add(new THREE.Vector3(0, 0.35, 0));
+
+    await this._runTask((elapsed, dt) => {
+      // Phase 1: Deploy catapult & winch arm back (0..0.46s)
+      if (elapsed < 0.46) {
+        const t = easeOutCubic(elapsed / 0.46);
+        attacker.rotation.y = yaw;
+        catapult.scale.setScalar(0.01 + t * 0.99);
+        armPivot.rotation.x = -1.25 * t;
+        return false;
+      }
+
+      // Phase 2: Catapult arm snaps forward & launches flaming boulder (0.46..1.04s)
+      if (elapsed < 1.04) {
+        const t = clamp01((elapsed - 0.46) / 0.58);
+        if (!launched) {
+          launched = true;
+          boulder.visible = true;
+          soundEngine.playWoodSplinter();
+          this.board.addScreenShake(0.18);
+        }
+        armPivot.rotation.x = -1.25 + easeOutCubic(clamp01(t * 4.5)) * 1.65;
+
+        // Parabolic siege boulder trajectory
+        boulder.position.lerpVectors(launchOrigin, impactTarget, t);
+        boulder.position.y += Math.sin(t * Math.PI) * 3.1;
+        boulder.rotation.x += dt * 9;
+        boulder.rotation.z += dt * 6;
+
         trailTimer += dt;
-        if (trailTimer > 0.032) {
+        if (trailTimer > 0.03) {
           trailTimer = 0;
-          this._spawnSparks(attacker.position.clone().add(new THREE.Vector3(0, 0.3, 0)), 3, '#c880ff', {
-            speedMin: 0.2,
-            speedMax: 0.9,
-            upBias: 0.2,
-            gravity: -1.5,
-            size: 0.09,
-            lifeMin: 0.25,
-            lifeMax: 0.48,
+          this._spawnSparks(boulder.position.clone(), 2, '#ff7b29', {
+            speedMin: 0.4,
+            speedMax: 1.4,
+            upBias: 0.6,
+            gravity: -2.0,
+            size: 0.065,
+            lifeMin: 0.2,
+            lifeMax: 0.4,
             bounce: false,
           });
         }
         return false;
       }
 
-      // Impact: Seismic Meteor Slam!
+      // Boulder impact!
       if (!impacted) {
         impacted = true;
-        soundEngine.playKnightCapture('impact');
-        this.board.addScreenShake(0.58);
-        this._spawnFlashLight(victimPos, '#c56bff', 38, 0.55);
-        this._spawnShockwaveRing(victimPos, '#c875ff', 3.4, 0.62, 0.06);
-        this._spawnShockwaveRing(victimPos, '#ffd166', 2.2, 0.42, 0.09);
-        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.2, 0)), 44, '#d99bff', {
-          speedMin: 2.2,
-          speedMax: 7.5,
-          upBias: 4.0,
-          size: 0.09,
-        });
-        this._spawnDebris(victimPos, victimColor, 22, null, {
-          speed: 5.2,
-          upSpeed: 6.4,
-          accentGlow: '#9d4edd',
-          chunkScale: 1.05,
-        });
+        boulder.visible = false;
+        soundEngine.playRookCapture('impact');
+        this.board.addScreenShake(0.75);
+        this._spawnFlashLight(victimPos, '#ff7e29', 42, 0.55);
+        this._spawnShockwaveRing(victimPos, '#ff8c38', 3.4, 0.6, 0.06);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.4, 0)), 44, '#ff9838');
+        this._spawnDust(victimPos, 22, '#9e9588');
+        this._spawnDebris(victimPos, victimColor, 28, null, { speed: 5.5, upSpeed: 6.4, chunkScale: 1.15 });
         victim.visible = false;
       }
 
-      // Phase 3: Heavy landing squash & heroic recover (0.94..1.58s)
-      const t3 = clamp01((elapsed - 0.94) / 0.64);
-      attacker.position.copy(landingPos);
-      const squash = Math.sin(clamp01(t3 * 3) * Math.PI);
-      attacker.scale.set(1 + squash * 0.16, 1 - squash * 0.2, 1 + squash * 0.16);
-      attacker.rotation.x = 0.57 * (1 - easeOutCubic(clamp01(t3 * 1.6)));
-      attacker.rotation.y = yaw + (origRotY - yaw) * easeInOutCubic(t3);
-      auraLight.intensity = 10 * (1 - t3);
+      // Phase 3: Stow catapult & Rook advances like a siege tower (1.04..1.66s)
+      const t3 = clamp01((elapsed - 1.04) / 0.62);
+      const e3 = easeInOutCubic(t3);
+      catapult.scale.setScalar(Math.max(0.001, 1 - t3 * 2.4));
+      attacker.position.lerpVectors(startPos, landingPos, e3);
+      // Heavy stone rumble wobble while advancing
+      attacker.position.y = BOARD_Y + Math.abs(Math.sin(t3 * Math.PI * 3)) * 0.06;
 
       if (t3 >= 1) {
-        attacker.remove(auraLight);
+        attacker.remove(catapult);
+        this.board.fxGroup.remove(boulder);
+        this._disposeGroup(catapult);
+        this._disposeGroup(boulder);
         return true;
       }
       return false;
@@ -769,193 +1136,108 @@ export class AnimationController {
   }
 
   /**
-   * 3. BISHOP — Celestial Orbital Beam & Radiant Smite
-   * Levitates and channels a spinning arcane rune under the victim, calling down
-   * a towering pillar of celestial golden-violet light that vaporizes the victim into stardust!
+   * 5. QUEEN — Royal Greatsword Flourish
+   * Draws a gleaming gilded medieval greatsword, dashes into range, and executes
+   * a swift 3-hit fencing combo (left cut, reverse right cut, spinning cleave)!
    */
-  async _captureBishop(attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY) {
-    const channelPos = startPos.clone().lerp(victimPos, 0.45);
-    soundEngine.playBishopCapture('windup');
+  async _captureQueen({ attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const combatPos = victimPos.clone().addScaledVector(flatDir, -1.0);
 
-    // Arcane rune ring beneath victim
-    const runeGroup = new THREE.Group();
-    runeGroup.position.set(victimPos.x, BOARD_Y + 0.05, victimPos.z);
+    const swordPivot = new THREE.Group();
+    swordPivot.position.set(0.32, 0.86, 0.14);
+    const sword = createSword({ length: 1.38, width: 0.095, guardWidth: 0.4, goldHilt: true });
+    swordPivot.add(sword);
+    swordPivot.scale.setScalar(0.01);
+    attacker.add(swordPivot);
 
-    const outerRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 0.68, 36),
-      new THREE.MeshBasicMaterial({
-        color: '#ffd966',
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    outerRing.rotation.x = -Math.PI / 2;
-    runeGroup.add(outerRing);
+    soundEngine.playQueenCapture('windup');
+    let hit1 = false;
+    let hit2 = false;
+    let hit3 = false;
 
-    // Inner hexagonal glyph star
-    const hexRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.32, 0.42, 6),
-      new THREE.MeshBasicMaterial({
-        color: '#c79dff',
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    hexRing.rotation.x = -Math.PI / 2;
-    hexRing.position.y = 0.01;
-    runeGroup.add(hexRing);
-    this.board.fxGroup.add(runeGroup);
-
-    // Towering celestial beam (core + aura cylinder)
-    const beamGroup = new THREE.Group();
-    beamGroup.position.set(victimPos.x, 7.5, victimPos.z);
-    const coreBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 15, 20, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#fff9e6',
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const outerBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.58, 0.68, 15, 24, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#ffd452',
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const violetHelix = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.76, 0.42, 15, 6, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#a86bff',
-        wireframe: true,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    beamGroup.add(coreBeam, outerBeam, violetHelix);
-    beamGroup.scale.set(0.01, 1, 0.01);
-    this.board.fxGroup.add(beamGroup);
-
-    const beamLight = new THREE.PointLight('#ffe28a', 0, 16, 1.4);
-    beamLight.position.set(victimPos.x, 2.2, victimPos.z);
-    this.board.fxGroup.add(beamLight);
-
-    let fired = false;
-    let vaporized = false;
-
-    await this._runTask((elapsed, dt) => {
-      // Phase 1: Bishop glides halfway, levitates, charges arcane glyph (0..0.54s)
-      if (elapsed < 0.54) {
-        const t = easeInOutCubic(elapsed / 0.54);
-        attacker.position.lerpVectors(startPos, channelPos, t);
-        attacker.position.y = BOARD_Y + t * 0.62;
-        attacker.rotation.y = origRotY + t * Math.PI * 1.5;
-
-        outerRing.material.opacity = t * 0.9;
-        hexRing.material.opacity = t * 0.85;
-        runeGroup.rotation.y += dt * 4.5;
-        hexRing.rotation.z -= dt * 6.0;
-
-        // Victim trembles & begins lifting
-        victim.position.y = BOARD_Y + t * 0.35;
-        victim.position.x = victimPos.x + Math.sin(elapsed * 45) * 0.04 * t;
+    await this._runTask((elapsed) => {
+      // Phase 1: Dash into fencing range & unsheathe royal greatsword (0..0.44s)
+      if (elapsed < 0.44) {
+        const t = easeInOutCubic(elapsed / 0.44);
+        attacker.rotation.y = yaw;
+        attacker.position.lerpVectors(startPos, combatPos, t);
+        attacker.position.y = BOARD_Y + Math.sin(t * Math.PI) * 0.28;
+        swordPivot.scale.setScalar(0.01 + easeOutCubic(clamp01(t * 1.5)) * 0.99);
+        swordPivot.rotation.set(-0.4, 0.6, -0.5);
         return false;
       }
 
-      // Fire celestial orbital pillar!
-      if (!fired) {
-        fired = true;
-        soundEngine.playBishopCapture('impact');
-        this.board.addScreenShake(0.36);
-        this._spawnShockwaveRing(victimPos, '#ffe484', 3.0, 0.72, 0.07);
-        this._spawnShockwaveRing(victimPos, '#b97aff', 2.2, 0.55, 0.12);
-      }
-
-      // Phase 2: Blinding orbital smite + stardust ascension (0.54..1.28s)
-      if (elapsed < 1.28) {
-        const t = clamp01((elapsed - 0.54) / 0.74);
-        const pulse = Math.sin(t * Math.PI);
-        beamGroup.scale.set(0.25 + pulse * 1.15, 1, 0.25 + pulse * 1.15);
-        beamGroup.rotation.y += dt * 9.0;
-        coreBeam.material.opacity = pulse * 0.95;
-        outerBeam.material.opacity = pulse * 0.58;
-        violetHelix.material.opacity = pulse * 0.55;
-        beamLight.intensity = pulse * 48;
-
-        runeGroup.rotation.y += dt * 8.5;
-        attacker.position.y = BOARD_Y + 0.62 + Math.sin(elapsed * 8) * 0.05;
-
-        // Victim ascends, spins rapidly, stretches into beam, then disintegrates into rising stardust!
-        if (!vaporized) {
-          victim.position.y = BOARD_Y + 0.35 + t * 2.2;
-          victim.rotation.y += dt * 16;
-          const stretch = 1 + t * 1.8;
-          const thin = Math.max(0.05, 1 - t * 1.35);
-          victim.scale.set(thin, stretch, thin);
-
-          if (t > 0.58) {
-            vaporized = true;
-            victim.visible = false;
-            this._spawnSparks(victim.position.clone(), 55, '#ffe885', {
-              speedMin: 0.4,
-              speedMax: 2.6,
-              upBias: 3.8,
-              gravity: 1.8,
-              size: 0.085,
-              lifeMin: 0.65,
-              lifeMax: 1.2,
-              bounce: false,
-              swirl: 5.5,
-            });
-            this._spawnSparks(victim.position.clone(), 25, '#c78cff', {
-              speedMin: 0.6,
-              speedMax: 2.2,
-              upBias: 3.0,
-              gravity: 1.4,
-              size: 0.07,
-              lifeMin: 0.6,
-              lifeMax: 1.05,
-              bounce: false,
-              swirl: -4.5,
-            });
-          }
+      // Phase 2: Slash 1 — Diagonal right-to-left steel cut (0.44..0.72s)
+      if (elapsed < 0.72) {
+        const t = easeOutCubic((elapsed - 0.44) / 0.28);
+        swordPivot.rotation.set(0.95, 0.9 - t * 2.1, -0.6 + t * 1.2);
+        attacker.rotation.y = yaw - 0.35 + t * 0.7;
+        if (!hit1 && t > 0.45) {
+          hit1 = true;
+          soundEngine.playSwordClash(1.22);
+          this.board.addScreenShake(0.18);
+          this._spawnSteelSlash(victimPos, 0.4, yaw, 0.5, '#fff0d1', 0.26);
+          this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.8, 0)), 18, '#ffd478');
+          victim.rotation.z = 0.18;
         }
         return false;
       }
 
-      // Phase 3: Beam fades & Bishop glides serenely onto conquered square (1.28..1.80s)
-      const t3 = clamp01((elapsed - 1.28) / 0.52);
-      const e3 = easeInOutCubic(t3);
-      beamGroup.visible = false;
-      beamLight.intensity = 0;
-      outerRing.material.opacity = (1 - t3) * 0.6;
-      hexRing.material.opacity = (1 - t3) * 0.5;
-      attacker.position.lerpVectors(channelPos, landingPos, e3);
-      attacker.position.y = BOARD_Y + (1 - e3) * 0.62;
-      attacker.rotation.y = origRotY;
+      // Phase 3: Slash 2 — Reverse left-to-right parry cut (0.72..0.98s)
+      if (elapsed < 0.98) {
+        const t = easeOutCubic((elapsed - 0.72) / 0.26);
+        swordPivot.rotation.set(1.05, -1.2 + t * 2.2, 0.6 - t * 1.2);
+        attacker.rotation.y = yaw + 0.35 - t * 0.7;
+        if (!hit2 && t > 0.45) {
+          hit2 = true;
+          soundEngine.playSwordClash(1.08);
+          this.board.addScreenShake(0.2);
+          this._spawnSteelSlash(victimPos, -0.45, yaw, -0.6, '#ffd699', 0.26);
+          this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.75, 0)), 18, '#ffba5c');
+          victim.rotation.z = -0.22;
+        }
+        return false;
+      }
 
-      if (t3 >= 1) {
-        this.board.fxGroup.remove(runeGroup);
-        this.board.fxGroup.remove(beamGroup);
-        this.board.fxGroup.remove(beamLight);
-        this._disposeGroup(runeGroup);
-        this._disposeGroup(beamGroup);
+      // Phase 4: Spinning execution cleave — slices victim's head clean off! (0.98..1.30s)
+      if (elapsed < 1.30) {
+        const t = easeInOutCubic((elapsed - 0.98) / 0.32);
+        attacker.rotation.y = yaw + t * Math.PI * 2;
+        swordPivot.rotation.set(1.35, 0.2, 0);
+        if (!hit3 && t > 0.52) {
+          hit3 = true;
+          soundEngine.playQueenCapture('impact');
+          this.board.addScreenShake(0.5);
+          this._spawnFlashLight(victimPos, '#ffbe66', 24, 0.35);
+          this._spawnSteelSlash(victimPos, Math.PI / 2, 0, 0, '#ffe8ba', 0.3);
+          this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.85, 0)), 32, '#ffd275');
+          this._spawnCrimsonBurst(victimPos.clone().add(new THREE.Vector3(0, 0.85, 0)), 18);
+          this._beheadVictim(victim, flatDir);
+          this._unhorseRider(victim, flatDir);
+          this._spawnDebris(victimPos, victimColor, 10, flatDir, { speed: 3.6, upSpeed: 4.2 });
+        }
+        return false;
+      }
+
+      // Phase 5: Headless body topples over as Queen steps onto throne square (1.30..1.85s)
+      const t5 = clamp01((elapsed - 1.30) / 0.55);
+      const e5 = easeInOutCubic(t5);
+      // Topple the headless body onto its side
+      victim.rotation.z = easeInCubic(clamp01(t5 * 1.8)) * (Math.PI * 0.48);
+      victim.position.y = BOARD_Y + 0.14 * easeInCubic(clamp01(t5 * 1.8));
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t5 - 0.58) / 0.42)));
+
+      attacker.position.lerpVectors(combatPos, landingPos, e5);
+      attacker.rotation.y = yaw + (origRotY - yaw) * e5;
+      swordPivot.rotation.set(0, 0, 0);
+      swordPivot.scale.setScalar(Math.max(0.001, 1 - t5 * 1.9));
+
+      if (t5 >= 1) {
+        attacker.remove(swordPivot);
+        this._disposeGroup(swordPivot);
         return true;
       }
       return false;
@@ -963,266 +1245,536 @@ export class AnimationController {
   }
 
   /**
-   * 4. ROOK — Siege Battering Ram & Catapult Demolish
-   * Anchors down with rumbling tremors, ignites an armored molten energy ram prow,
-   * charges full-speed like a juggernaut, and explodes the victim into 28 bouncing stone chunks!
+   * 6. KING — Sovereign Claymore Cleave
+   * Marches forward with solemn royal authority, draws a towering two-handed
+   * Sovereign Claymore, raises it in salute, and delivers a crushing downward cleave!
    */
-  async _captureRook(attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY) {
+  async _captureKing({ attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const strikePos = victimPos.clone().addScaledVector(flatDir, -0.95);
+
+    const claymorePivot = new THREE.Group();
+    claymorePivot.position.set(0, 1.0, 0.25);
+    const claymore = createSword({ length: 1.65, width: 0.125, guardWidth: 0.52, goldHilt: true });
+    claymorePivot.add(claymore);
+    claymorePivot.scale.setScalar(0.01);
+    attacker.add(claymorePivot);
+
+    soundEngine.playKingCapture('windup');
+    let cleaved = false;
+
+    await this._runTask((elapsed) => {
+      // Phase 1: Solemn advance & raise Sovereign Claymore high (0..0.62s)
+      if (elapsed < 0.62) {
+        const t = easeInOutCubic(elapsed / 0.62);
+        attacker.rotation.y = yaw;
+        attacker.position.lerpVectors(startPos, strikePos, t);
+        claymorePivot.scale.setScalar(0.01 + easeOutCubic(clamp01(t * 1.5)) * 0.99);
+        claymorePivot.rotation.x = -0.88 * t;
+        attacker.rotation.x = -0.16 * t;
+        return false;
+      }
+
+      // Phase 2: Thunderous overhead Claymore Cleave (0.62..0.86s)
+      if (elapsed < 0.86) {
+        const t = easeInCubic((elapsed - 0.62) / 0.24);
+        claymorePivot.rotation.x = -0.88 + t * 2.52;
+        attacker.rotation.x = -0.16 + t * 0.44;
+        return false;
+      }
+
+      if (!cleaved) {
+        cleaved = true;
+        soundEngine.playKingCapture('impact');
+        this.board.addScreenShake(0.68);
+        this._spawnFlashLight(victimPos, '#ffd573', 28, 0.4);
+        this._spawnSteelSlash(victimPos, 0, yaw + Math.PI / 2, -0.3, '#ffe7a3', 0.32);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.75, 0)), 36, '#ffd670');
+        this._spawnCrimsonBurst(victimPos.clone().add(new THREE.Vector3(0, 0.8, 0)), 20);
+        this._spawnDust(victimPos, 16, '#b8a890');
+        // Slice the victim's head clean off and send it bouncing across the oak board!
+        this._beheadVictim(victim, flatDir);
+        this._unhorseRider(victim, flatDir);
+        this._spawnDebris(victimPos, victimColor, 14, flatDir, { speed: 4.2, upSpeed: 5.0 });
+      }
+
+      // Phase 3: Headless body topples over; King claims the conquered square (0.86..1.72s)
+      const t3 = clamp01((elapsed - 0.86) / 0.86);
+      victim.rotation.x = easeInCubic(clamp01(t3 * 2.0)) * (Math.PI * 0.48);
+      victim.position.y = BOARD_Y + 0.14 * easeInCubic(clamp01(t3 * 2.0));
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t3 - 0.55) / 0.45)));
+
+      const stepT = easeInOutCubic(clamp01((t3 - 0.25) / 0.75));
+      attacker.position.lerpVectors(strikePos, landingPos, stepT);
+      attacker.rotation.x = 0.28 * (1 - stepT);
+      attacker.rotation.y = yaw + (origRotY - yaw) * stepT;
+      claymorePivot.scale.setScalar(Math.max(0.001, 1 - Math.max(0, (t3 - 0.42) * 1.8)));
+
+      if (t3 >= 1) {
+        attacker.remove(claymorePivot);
+        this._disposeGroup(claymorePivot);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  // =========================================================================
+  // THE 8 UNIQUE PIECE-VS-PIECE MEDIEVAL DUEL ANIMATIONS
+  // =========================================================================
+
+  /**
+   * DUEL 1: BISHOP × KNIGHT — Crozier Unhorse & Horse-Head Beheading
+   * The mounted Knight rears up to charge, the Bishop hooks the armored rider clean off
+   * the saddle onto the wooden board, then draws a heavy steel broadsword and slices the
+   * horse's head clean off so it tumbles and bounces across the oak squares!
+   */
+  async _duelBishopTakesKnight({ attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const engagePos = victimPos.clone().addScaledVector(flatDir, -1.22);
+
+    const hookPivot = new THREE.Group();
+    hookPivot.position.set(-0.28, 0.72, 0.12);
+    hookPivot.add(createCrozierHook());
+    hookPivot.scale.setScalar(0.01);
+    attacker.add(hookPivot);
+
+    // Heavy execution broadsword for slicing the horse's head off!
+    const swordPivot = new THREE.Group();
+    swordPivot.position.set(0.32, 0.86, 0.14);
+    swordPivot.add(createSword({ length: 1.45, width: 0.11, guardWidth: 0.42, goldHilt: true }));
+    swordPivot.scale.setScalar(0.01);
+    attacker.add(swordPivot);
+
+    // Defending mounted Knight raises a jousting lance!
+    const defLance = createJoustingLance(victimColor === 'w' ? '#d9b452' : '#9c242e');
+    defLance.position.set(0.25, 0.62, 0.05);
+    victim.add(defLance);
+    victim.rotation.y = yaw + Math.PI;
+
+    soundEngine.playKnightCapture('windup');
+    let snagged = false;
+    let unhorsed = false;
+    let beheaded = false;
+
+    await this._runTask((elapsed) => {
+      // Phase 1: Bishop glides in with billhook; mounted Knight rears up (0..0.48s)
+      if (elapsed < 0.48) {
+        const t = easeOutCubic(elapsed / 0.48);
+        attacker.rotation.y = yaw;
+        attacker.position.lerpVectors(startPos, engagePos, t);
+        hookPivot.scale.setScalar(0.01 + t * 0.99);
+        hookPivot.rotation.x = Math.PI * 0.42 * t;
+        victim.rotation.x = -0.52 * t;
+        victim.position.y = BOARD_Y + 0.55 * t;
+        return false;
+      }
+
+      // Phase 2: Bishop snags & yanks the armored rider clean off the horse! (0.48..0.92s)
+      if (elapsed < 0.92) {
+        const t = clamp01((elapsed - 0.48) / 0.44);
+        if (!snagged) {
+          snagged = true;
+          soundEngine.playSwordClash(0.95);
+          this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 18, '#ffd275');
+        }
+        hookPivot.rotation.x = Math.PI * 0.42 - easeInOutCubic(t) * 0.68;
+        hookPivot.rotation.z = easeInOutCubic(t) * 0.55;
+
+        const fallT = easeInCubic(t);
+        victim.position.y = BOARD_Y + 0.55 * (1 - fallT);
+        victim.rotation.x = -0.52 * (1 - fallT);
+
+        if (!unhorsed && t > 0.42) {
+          unhorsed = true;
+          soundEngine.playShieldBash();
+          this.board.addScreenShake(0.32);
+          this._unhorseRider(victim, flatDir);
+          this._spawnWoodSplinters(victimPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 12);
+          defLance.visible = false;
+        }
+        return false;
+      }
+
+      // Phase 3: Bishop draws broadsword & swings horizontally to slice the horse's head off! (0.92..1.42s)
+      if (elapsed < 1.42) {
+        const t = clamp01((elapsed - 0.92) / 0.5);
+        hookPivot.scale.setScalar(Math.max(0.001, 1 - t * 3.0));
+        swordPivot.scale.setScalar(easeOutCubic(clamp01(t * 2.6)));
+        const stepIn = victimPos.clone().addScaledVector(flatDir, -0.84);
+        attacker.position.lerpVectors(engagePos, stepIn, easeOutCubic(clamp01(t * 1.4)));
+
+        if (t < 0.56) {
+          const w = easeOutCubic(t / 0.56);
+          swordPivot.rotation.set(1.25, -1.1 * w, -0.35);
+          attacker.rotation.y = yaw - 0.45 * w;
+        } else {
+          const s = easeInCubic((t - 0.56) / 0.44);
+          swordPivot.rotation.set(1.3, -1.1 + s * 2.6, -0.35 + s * 0.7);
+          attacker.rotation.y = yaw - 0.45 + s * 0.95;
+        }
+        return false;
+      }
+
+      // Decapitation impact: Horse's head is sliced clean off and bounces across the oak board!
+      if (!beheaded) {
+        beheaded = true;
+        soundEngine.playDecapitate();
+        this.board.addScreenShake(0.58);
+        this._spawnFlashLight(victimPos, '#ffbe66', 26, 0.35);
+        this._spawnSteelSlash(victimPos, Math.PI / 2, 0, 0, '#fff0cc', 0.32);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.85, 0)), 30, '#ffd275');
+        this._spawnCrimsonBurst(victimPos.clone().add(new THREE.Vector3(0, 0.82, 0)), 22);
+        this._spawnDust(victimPos, 14);
+        this._beheadVictim(victim, flatDir);
+      }
+
+      // Phase 4: Headless horse body topples onto its side while Bishop claims the square (1.42..2.02s)
+      const t4 = clamp01((elapsed - 1.42) / 0.6);
+      victim.rotation.z = easeInCubic(clamp01(t4 * 1.9)) * (Math.PI * 0.48);
+      victim.position.y = BOARD_Y + 0.14 * easeInCubic(clamp01(t4 * 1.9));
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t4 - 0.58) / 0.42)));
+
+      const stepIn = victimPos.clone().addScaledVector(flatDir, -0.84);
+      attacker.position.lerpVectors(stepIn, landingPos, easeInOutCubic(t4));
+      attacker.rotation.y = yaw + (origRotY - yaw) * easeInOutCubic(t4);
+      swordPivot.scale.setScalar(Math.max(0.001, 1 - t4 * 2.0));
+
+      if (t4 >= 1) {
+        attacker.remove(hookPivot, swordPivot);
+        victim.remove(defLance);
+        this._disposeGroup(hookPivot);
+        this._disposeGroup(swordPivot);
+        this._disposeGroup(defLance);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * DUEL 2: KNIGHT × KNIGHT — Grand Tournament Joust
+   * Both Knights lower striped jousting lances & heater shields, gallop head-on
+   * into a thunderous joust clash, and the defending Knight is unhorsed in a storm of splinters!
+   */
+  async _duelKnightJoust({ attacker, victim, attackerColor, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const clashPoint = startPos.clone().lerp(victimPos, 0.56);
+
+    const aLance = createJoustingLance(attackerColor === 'w' ? '#d9b452' : '#9c242e');
+    aLance.position.set(0.28, 0.62, 0.05);
+    const aShield = createShield({ accentHex: attackerColor === 'w' ? '#234c8a' : '#8f1d28', scale: 0.9 });
+    aShield.position.set(-0.28, 0.62, 0.16);
+    attacker.add(aLance, aShield);
+
+    const vLance = createJoustingLance(victimColor === 'w' ? '#d9b452' : '#9c242e');
+    vLance.position.set(0.28, 0.62, 0.05);
+    const vShield = createShield({ accentHex: victimColor === 'w' ? '#234c8a' : '#8f1d28', scale: 0.9 });
+    vShield.position.set(-0.28, 0.62, 0.16);
+    victim.add(vLance, vShield);
+
+    soundEngine.playKnightCapture('windup');
+    let clashed = false;
+    const vLaunch = flatDir.clone().multiplyScalar(6.5).add(new THREE.Vector3(0, 6.2, 0));
+    const vFlyPos = new THREE.Vector3();
+
+    await this._runTask((elapsed, dt) => {
+      // Phase 1: Both Knights square off & couch lances (0..0.38s)
+      if (elapsed < 0.38) {
+        const t = easeOutCubic(elapsed / 0.38);
+        attacker.rotation.y = yaw;
+        victim.rotation.y = yaw + Math.PI;
+        attacker.rotation.x = -0.35 * t;
+        victim.rotation.x = -0.35 * t;
+        return false;
+      }
+
+      // Phase 2: Head-on tournament joust gallop! (0.38..0.84s)
+      if (elapsed < 0.84) {
+        const t = easeInCubic((elapsed - 0.38) / 0.46);
+        attacker.position.lerpVectors(startPos, clashPoint.clone().addScaledVector(flatDir, -0.45), t);
+        victim.position.lerpVectors(victimPos, clashPoint.clone().addScaledVector(flatDir, 0.45), t);
+        attacker.position.y = BOARD_Y + Math.abs(Math.sin(t * Math.PI * 3)) * 0.35;
+        victim.position.y = BOARD_Y + Math.abs(Math.sin(t * Math.PI * 3)) * 0.35;
+        attacker.rotation.x = -0.35 + t * 0.55;
+        victim.rotation.x = -0.35 + t * 0.55;
+        return false;
+      }
+
+      if (!clashed) {
+        clashed = true;
+        vFlyPos.copy(victim.position);
+        soundEngine.playWoodSplinter();
+        soundEngine.playSwordClash(0.85);
+        this.board.addScreenShake(0.66);
+        this._spawnFlashLight(clashPoint, '#ffca66', 28, 0.38);
+        this._spawnSparks(clashPoint.clone().add(new THREE.Vector3(0, 0.7, 0)), 38, '#ffd275');
+        this._spawnWoodSplinters(clashPoint.clone().add(new THREE.Vector3(0, 0.7, 0)), 26, flatDir);
+        this._spawnDust(clashPoint, 16);
+        // Knock the defending armored rider right out of the saddle!
+        this._unhorseRider(victim, flatDir);
+        this._spawnDebris(clashPoint, victimColor, 10, flatDir, { speed: 4.5, upSpeed: 5.0 });
+        aLance.visible = false;
+        vLance.visible = false;
+      }
+
+      // Phase 3: Defending Knight unhorsed & sent flying; victor rides to landing square (0.84..1.60s)
+      const t3 = clamp01((elapsed - 0.84) / 0.76);
+      vLaunch.y -= 16 * dt;
+      vFlyPos.addScaledVector(vLaunch, dt);
+      victim.position.copy(vFlyPos);
+      victim.rotation.x += 9.5 * dt;
+      victim.rotation.z += 7.0 * dt;
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t3 - 0.42) / 0.58)));
+
+      attacker.position.lerpVectors(
+        clashPoint.clone().addScaledVector(flatDir, -0.45),
+        landingPos,
+        easeOutCubic(clamp01(t3 * 1.25))
+      );
+      attacker.position.y = BOARD_Y;
+      attacker.rotation.x = 0.2 * (1 - t3);
+      attacker.rotation.y = yaw + (origRotY - yaw) * easeInOutCubic(t3);
+      aShield.scale.setScalar(Math.max(0.001, 1 - t3 * 1.8));
+
+      if (t3 >= 1) {
+        attacker.remove(aLance, aShield);
+        victim.remove(vLance, vShield);
+        this._disposeGroup(aLance);
+        this._disposeGroup(aShield);
+        this._disposeGroup(vLance);
+        this._disposeGroup(vShield);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * DUEL 3: QUEEN × QUEEN — Duel of the Crowns
+   * Both Queens draw gilded longswords and lock blades in a dramatic 3-clash
+   * medieval swordfight, before the victor disarms her rival and strikes the final blow!
+   */
+  async _duelQueenSwordfight({ attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const duelA = victimPos.clone().addScaledVector(flatDir, -1.05);
+
+    const aPivot = new THREE.Group();
+    aPivot.position.set(0.32, 0.88, 0.14);
+    aPivot.add(createSword({ length: 1.38, width: 0.09, guardWidth: 0.38, goldHilt: true }));
+    attacker.add(aPivot);
+
+    const vPivot = new THREE.Group();
+    vPivot.position.set(0.32, 0.88, 0.14);
+    const vSword = createSword({ length: 1.38, width: 0.09, guardWidth: 0.38, goldHilt: true });
+    vPivot.add(vSword);
+    victim.add(vPivot);
+
+    // Detached flying sword for the disarm moment!
+    const disarmedSword = createSword({ length: 1.38, width: 0.09, guardWidth: 0.38, goldHilt: true });
+    disarmedSword.visible = false;
+    this.board.fxGroup.add(disarmedSword);
+    const disarmVel = new THREE.Vector3(-flatDir.z * 3.8, 6.2, flatDir.x * 3.8);
+
+    soundEngine.playSwordDraw();
+    let clash1 = false;
+    let clash2 = false;
+    let disarmed = false;
+    let finalHit = false;
+    const midClash = duelA.clone().lerp(victimPos, 0.5).add(new THREE.Vector3(0, 0.95, 0));
+
+    await this._runTask((elapsed, dt) => {
+      // Phase 1: Both Queens draw swords & step into duel stance (0..0.42s)
+      if (elapsed < 0.42) {
+        const t = easeInOutCubic(elapsed / 0.42);
+        attacker.rotation.y = yaw;
+        victim.rotation.y = yaw + Math.PI;
+        attacker.position.lerpVectors(startPos, duelA, t);
+        aPivot.rotation.set(0.55 * t, -0.35 * t, 0.25 * t);
+        vPivot.rotation.set(0.55 * t, -0.35 * t, 0.25 * t);
+        return false;
+      }
+
+      // Phase 2: Clash 1 & Clash 2 — sparks flying on locked steel! (0.42..1.02s)
+      if (elapsed < 1.02) {
+        const t = (elapsed - 0.42) / 0.6;
+        const swing = Math.sin(t * Math.PI * 2);
+        aPivot.rotation.set(0.85, swing * 0.9, swing * 0.45);
+        vPivot.rotation.set(0.85, -swing * 0.9, -swing * 0.45);
+
+        if (!clash1 && t > 0.22) {
+          clash1 = true;
+          soundEngine.playSwordClash(1.25);
+          this.board.addScreenShake(0.18);
+          this._spawnSparks(midClash, 22, '#ffe082');
+          this._spawnSteelSlash(midClash.clone().setY(0), 0.3, yaw, 0.5, '#fff0d1', 0.22);
+        }
+        if (!clash2 && t > 0.68) {
+          clash2 = true;
+          soundEngine.playSwordClash(1.05);
+          this.board.addScreenShake(0.22);
+          this._spawnSparks(midClash, 26, '#ffcb6b');
+          this._spawnSteelSlash(midClash.clone().setY(0), -0.4, yaw, -0.5, '#ffe0a8', 0.22);
+        }
+        return false;
+      }
+
+      // Phase 3: Disarm flick + decisive final lunge! (1.02..1.52s)
+      if (elapsed < 1.52) {
+        const t = clamp01((elapsed - 1.02) / 0.5);
+        if (!disarmed) {
+          disarmed = true;
+          soundEngine.playSwordClash(1.45);
+          vPivot.visible = false;
+          disarmedSword.visible = true;
+          disarmedSword.position.copy(midClash);
+          this._spawnSparks(midClash, 24, '#fff2cc');
+        }
+        // Animate flying disarmed sword spinning away
+        disarmVel.y -= 15 * dt;
+        disarmedSword.position.addScaledVector(disarmVel, dt);
+        disarmedSword.rotation.x += 13 * dt;
+        disarmedSword.rotation.z += 9 * dt;
+
+        // Victorious Queen steps through with decisive final thrust
+        if (t > 0.35) {
+          const lt = easeInCubic((t - 0.35) / 0.65);
+          attacker.position.lerpVectors(duelA, victimPos.clone().addScaledVector(flatDir, -0.35), lt);
+          aPivot.rotation.set(Math.PI * 0.52, 0, 0);
+        }
+        return false;
+      }
+
+      if (!finalHit) {
+        finalHit = true;
+        soundEngine.playQueenCapture('impact');
+        this.board.addScreenShake(0.55);
+        this._spawnFlashLight(victimPos, '#ffbe66', 26, 0.35);
+        this._spawnSteelSlash(victimPos, Math.PI / 2, 0, 0, '#fff0cc', 0.3);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 34, '#ffd275');
+        this._spawnCrimsonBurst(victimPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 20);
+        this._beheadVictim(victim, flatDir);
+      }
+
+      // Phase 4: Rival Queen topples over as victor claims throne square (1.52..2.06s)
+      const t4 = clamp01((elapsed - 1.52) / 0.54);
+      victim.rotation.z = easeInCubic(clamp01(t4 * 1.9)) * (Math.PI * 0.48);
+      victim.position.y = BOARD_Y + 0.14 * easeInCubic(clamp01(t4 * 1.9));
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t4 - 0.58) / 0.42)));
+
+      disarmVel.y -= 15 * dt;
+      disarmedSword.position.addScaledVector(disarmVel, dt);
+      disarmedSword.visible = t4 < 0.5;
+
+      attacker.position.lerpVectors(
+        victimPos.clone().addScaledVector(flatDir, -0.35),
+        landingPos,
+        easeInOutCubic(t4)
+      );
+      attacker.rotation.y = yaw + (origRotY - yaw) * easeInOutCubic(t4);
+      aPivot.scale.setScalar(Math.max(0.001, 1 - t4 * 2.0));
+
+      if (t4 >= 1) {
+        attacker.remove(aPivot);
+        victim.remove(vPivot);
+        this.board.fxGroup.remove(disarmedSword);
+        this._disposeGroup(aPivot);
+        this._disposeGroup(vPivot);
+        this._disposeGroup(disarmedSword);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * DUEL 4: PAWN × QUEEN — Crossbow Regicide
+   * The humble Pawn crouches behind a heraldic shield, levels a heavy steel crossbow,
+   * and looses a whistling quarrel bolt that topples the mighty Queen!
+   */
+  async _duelPawnCrossbowQueen({ attacker, victim, attackerColor, victimColor, startPos, victimPos, landingPos, origRotY }) {
     const dir = new THREE.Vector3().subVectors(victimPos, startPos);
     const yaw = Math.atan2(dir.x, dir.z);
     const flatDir = dir.clone().setY(0).normalize();
 
-    soundEngine.playRookCapture('windup');
+    const shield = createShield({ accentHex: attackerColor === 'w' ? '#1f4e8c' : '#8f1d28', scale: 1.0 });
+    shield.position.set(-0.24, 0.46, 0.34);
+    const xbow = createCrossbow();
+    xbow.position.set(0.18, 0.62, 0.25);
+    const gear = new THREE.Group();
+    gear.add(shield, xbow);
+    gear.scale.setScalar(0.01);
+    attacker.add(gear);
 
-    // Armored molten siege prow attached to front of Rook
-    const ramGroup = new THREE.Group();
-    const prowGeo = new THREE.ConeGeometry(0.46, 0.72, 4);
-    const prowMat = new THREE.MeshBasicMaterial({
-      color: '#ff6a26',
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-    });
-    const prow = new THREE.Mesh(prowGeo, prowMat);
-    prow.rotation.x = Math.PI / 2;
-    prow.rotation.y = Math.PI / 4;
-    prow.position.set(0, 0.56, 0.44);
-    ramGroup.add(prow);
+    const bolt = createCrossbowBolt();
+    bolt.visible = false;
+    bolt.rotation.y = yaw;
+    this.board.fxGroup.add(bolt);
 
-    const ramRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.42, 0.045, 8, 24),
-      new THREE.MeshBasicMaterial({ color: '#ffae42', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })
-    );
-    ramRing.rotation.x = Math.PI / 2;
-    ramRing.position.set(0, 0.16, 0);
-    ramGroup.add(ramRing);
+    const boltStart = startPos.clone().add(new THREE.Vector3(0, 0.65, 0)).addScaledVector(flatDir, 0.55);
+    const boltEnd = victimPos.clone().add(new THREE.Vector3(0, 0.85, 0));
 
-    const ramLight = new THREE.PointLight('#ff6e24', 12, 7);
-    ramLight.position.set(0, 0.6, 0.4);
-    ramGroup.add(ramLight);
-    ramGroup.scale.setScalar(0.01);
-    attacker.add(ramGroup);
+    soundEngine.playSwordDraw();
+    let fired = false;
+    let struck = false;
 
-    let impacted = false;
-    let sparkAcc = 0;
-
-    await this._runTask((elapsed, dt) => {
-      // Phase 1: Hunker down & rev siege engine with tremors (0..0.46s)
-      if (elapsed < 0.46) {
-        const t = clamp01(elapsed / 0.46);
+    await this._runTask((elapsed) => {
+      // Phase 1: Plant shield & aim medieval crossbow (0..0.48s)
+      if (elapsed < 0.48) {
+        const t = easeOutCubic(elapsed / 0.48);
         attacker.rotation.y = yaw;
-        ramGroup.scale.setScalar(0.01 + easeOutCubic(t) * 0.99);
-        attacker.scale.set(1 + t * 0.12, 1 - t * 0.14, 1 + t * 0.12);
-        // Rumbling tremble
-        attacker.position.copy(startPos).add(
-          new THREE.Vector3((Math.random() - 0.5) * 0.06 * t, 0, (Math.random() - 0.5) * 0.06 * t)
-        );
-        if (t > 0.3) this.board.addScreenShake(0.045);
+        gear.scale.setScalar(0.01 + t * 0.99);
+        attacker.scale.set(1.06, 1 - 0.12 * t, 1.06);
         return false;
       }
 
-      // Phase 2: Explosive unstoppable juggernaut charge (0.46..0.82s)
-      if (elapsed < 0.82) {
-        const t = easeInCubic((elapsed - 0.46) / 0.36);
-        attacker.position.lerpVectors(startPos, victimPos, t);
-        attacker.scale.set(1.1, 0.88, 1.15);
-        attacker.rotation.x = 0.12 * t;
-
-        // Fiery skid sparks behind the charging tower
-        sparkAcc += dt;
-        if (sparkAcc > 0.025) {
-          sparkAcc = 0;
-          this._spawnSparks(attacker.position.clone().add(new THREE.Vector3(0, 0.1, 0)), 4, '#ff9436', {
-            speedMin: 1.0,
-            speedMax: 3.2,
-            upBias: 1.6,
-            size: 0.075,
-            lifeMin: 0.25,
-            lifeMax: 0.5,
-          });
+      // Phase 2: Fire steel crossbow bolt! (0.48..0.72s)
+      if (elapsed < 0.72) {
+        const t = clamp01((elapsed - 0.48) / 0.24);
+        if (!fired) {
+          fired = true;
+          bolt.visible = true;
+          soundEngine.playCrossbow();
+          this.board.addScreenShake(0.14);
         }
+        bolt.position.lerpVectors(boltStart, boltEnd, t);
         return false;
       }
 
-      // Colossal demolition impact!
-      if (!impacted) {
-        impacted = true;
-        soundEngine.playRookCapture('impact');
-        this.board.addScreenShake(0.72);
-        this._spawnFlashLight(victimPos, '#ff7b29', 46, 0.6);
-        this._spawnShockwaveRing(victimPos, '#ff6a1a', 3.6, 0.65, 0.06);
-        this._spawnShockwaveRing(victimPos, '#ffd06b', 2.4, 0.44, 0.10);
-        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.45, 0)), 48, '#ffae42', {
-          speedMin: 3.0,
-          speedMax: 8.5,
-          upBias: 4.5,
-          size: 0.1,
-        });
-        this._spawnDebris(victimPos, victimColor, 28, flatDir, {
-          speed: 5.5,
-          upSpeed: 6.2,
-          accentGlow: '#ff5511',
-          chunkScale: 1.15,
-        });
+      if (!struck) {
+        struck = true;
+        bolt.visible = false;
+        soundEngine.playSwordClash(1.3);
+        soundEngine.playShieldBash();
+        this.board.addScreenShake(0.45);
+        this._spawnFlashLight(victimPos, '#ffcb66', 28, 0.38);
+        this._spawnSparks(boltEnd, 32, '#ffd275');
+        this._spawnDebris(victimPos, victimColor, 20, flatDir, { speed: 4.4, upSpeed: 5.2 });
         victim.visible = false;
       }
 
-      // Phase 3: Heavy overshoot recoil & solid lock-in (0.82..1.62s)
-      const t3 = clamp01((elapsed - 0.82) / 0.80);
-      const recoil = Math.sin(clamp01(t3 * 2.2) * Math.PI) * 0.26;
-      attacker.position.copy(landingPos).addScaledVector(flatDir, recoil);
-      attacker.rotation.x = 0.12 * (1 - t3);
-      attacker.scale.set(
-        1 + 0.1 * (1 - t3),
-        0.88 + 0.12 * easeOutBack(clamp01(t3 * 1.4)),
-        1 + 0.15 * (1 - t3)
-      );
-      ramGroup.scale.setScalar(Math.max(0.001, 1 - t3 * 2.4));
-
-      if (t3 >= 1) {
-        attacker.remove(ramGroup);
-        this._disposeGroup(ramGroup);
-        return true;
-      }
-      return false;
-    });
-  }
-
-  /**
-   * 5. QUEEN — Royal Blade Vortex & Arcane Execution
-   * Glides into combat range, ascends while summoning 6 orbiting crystalline energy blades,
-   * unleashes a triple-angle luminous crescent slash cyclone, and detonates a crimson-gold supernova!
-   */
-  async _captureQueen(attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY) {
-    const hoverPos = startPos.clone().lerp(victimPos, 0.56);
-    soundEngine.playQueenCapture('windup');
-
-    // Summon 6 crystalline royal energy blades
-    const bladesGroup = new THREE.Group();
-    const blades = [];
-    const bladeGeo = new THREE.OctahedronGeometry(0.14, 0);
-    bladeGeo.scale(0.55, 2.6, 0.28);
-
-    for (let i = 0; i < 6; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#ff4d94' : '#ffd86b',
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-      });
-      const b = new THREE.Mesh(bladeGeo, mat);
-      bladesGroup.add(b);
-      blades.push(b);
-    }
-    this.board.fxGroup.add(bladesGroup);
-
-    const queenLight = new THREE.PointLight('#ff4d94', 18, 9);
-    queenLight.position.copy(hoverPos).add(new THREE.Vector3(0, 1.4, 0));
-    this.board.fxGroup.add(queenLight);
-
-    let slash1 = false;
-    let slash2 = false;
-    let slash3 = false;
-    let detonated = false;
-
-    await this._runTask((elapsed, dt) => {
-      // Phase 1: Glide & ascend while blades bloom in halo around Queen (0..0.52s)
-      if (elapsed < 0.52) {
-        const t = easeInOutCubic(elapsed / 0.52);
-        attacker.position.lerpVectors(startPos, hoverPos, t);
-        attacker.position.y = BOARD_Y + t * 0.72;
-        attacker.rotation.y = origRotY + t * Math.PI * 2;
-
-        bladesGroup.position.copy(attacker.position).add(new THREE.Vector3(0, 0.9, 0));
-        const rad = 0.25 + t * 0.85;
-        blades.forEach((b, i) => {
-          const a = (i / 6) * Math.PI * 2 + elapsed * 7.5;
-          b.position.set(Math.cos(a) * rad, Math.sin(a * 2) * 0.12, Math.sin(a) * rad);
-          b.rotation.set(0.35, -a, Math.PI / 2);
-          b.scale.setScalar(0.1 + t * 0.95);
-        });
-        queenLight.position.copy(bladesGroup.position);
-        return false;
-      }
-
-      // Phase 2: Blades swirl around Victim with 3 razor crescent slashes (0.52..1.24s)
-      if (elapsed < 1.24) {
-        const t = clamp01((elapsed - 0.52) / 0.72);
-        const orbitCenter = victimPos.clone().add(new THREE.Vector3(0, 0.78, 0));
-        bladesGroup.position.lerpVectors(
-          hoverPos.clone().add(new THREE.Vector3(0, 1.6, 0)),
-          orbitCenter,
-          easeOutCubic(clamp01(t * 2.2))
-        );
-
-        const tighten = 1.25 - t * 0.85;
-        blades.forEach((b, i) => {
-          const a = (i / 6) * Math.PI * 2 + elapsed * (11 + t * 14);
-          b.position.set(Math.cos(a) * tighten, Math.sin(a * 3 + i) * 0.28, Math.sin(a) * tighten);
-          b.rotation.set(Math.PI / 3, -a, Math.PI / 2);
-        });
-        queenLight.position.copy(orbitCenter);
-
-        // Victim levitates & shudders under slashes
-        victim.position.y = BOARD_Y + t * 0.45;
-        victim.position.x = victimPos.x + Math.sin(elapsed * 58) * 0.05;
-
-        if (!slash1 && t > 0.18) {
-          slash1 = true;
-          this._spawnSlashArc(victimPos, '#ff4d94', 0.45, 0.4, 0.6, 0.36);
-          this._spawnSparks(orbitCenter, 16, '#ff7eb6', { speedMin: 2, speedMax: 5, upBias: 1.5, size: 0.07 });
-          this.board.addScreenShake(0.16);
-        }
-        if (!slash2 && t > 0.48) {
-          slash2 = true;
-          this._spawnSlashArc(victimPos, '#ffd86b', -0.55, -0.5, -0.8, 0.36);
-          this._spawnSparks(orbitCenter, 16, '#ffe082', { speedMin: 2, speedMax: 5, upBias: 1.5, size: 0.07 });
-          this.board.addScreenShake(0.18);
-        }
-        if (!slash3 && t > 0.76) {
-          slash3 = true;
-          this._spawnSlashArc(victimPos, '#ff3377', Math.PI / 2, 0.1, 0.2, 0.38);
-          this.board.addScreenShake(0.22);
-        }
-        return false;
-      }
-
-      // Phase 3: Royal Supernova Detonation + Queen descends onto throne square! (1.24..1.92s)
-      if (!detonated) {
-        detonated = true;
-        soundEngine.playQueenCapture('impact');
-        this.board.addScreenShake(0.55);
-        this._spawnFlashLight(victimPos, '#ff4d94', 44, 0.62);
-        this._spawnShockwaveRing(victimPos, '#ff4d94', 3.5, 0.65, 0.28);
-        this._spawnShockwaveRing(victimPos, '#ffe078', 2.4, 0.48, 0.1);
-        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.7, 0)), 52, '#ff66a6', {
-          speedMin: 2.5,
-          speedMax: 7.8,
-          upBias: 3.2,
-          size: 0.09,
-          swirl: 3.2,
-        });
-        this._spawnDebris(victimPos, victimColor, 20, null, {
-          speed: 4.8,
-          upSpeed: 6.0,
-          accentGlow: '#ff3884',
-          chunkScale: 0.95,
-        });
-        victim.visible = false;
-        bladesGroup.visible = false;
-      }
-
-      const t3 = clamp01((elapsed - 1.24) / 0.68);
+      // Phase 3: Pawn marches triumphantly onto the Queen's square (0.72..1.42s)
+      const t3 = clamp01((elapsed - 0.72) / 0.7);
       const e3 = easeInOutCubic(t3);
-      attacker.position.lerpVectors(hoverPos, landingPos, e3);
-      attacker.position.y = BOARD_Y + (1 - e3) * 0.72;
-      attacker.rotation.y = origRotY;
-      queenLight.intensity = 18 * (1 - t3);
+      attacker.scale.set(1, 1, 1);
+      attacker.position.lerpVectors(startPos, landingPos, e3);
+      attacker.position.y = BOARD_Y + Math.sin(t3 * Math.PI) * 0.18;
+      attacker.rotation.y = yaw + (origRotY - yaw) * e3;
+      gear.scale.setScalar(Math.max(0.001, 1 - t3 * 2.2));
 
       if (t3 >= 1) {
-        this.board.fxGroup.remove(bladesGroup);
-        this.board.fxGroup.remove(queenLight);
-        this._disposeGroup(bladesGroup);
+        attacker.remove(gear);
+        this.board.fxGroup.remove(bolt);
+        this._disposeGroup(gear);
+        this._disposeGroup(bolt);
         return true;
       }
       return false;
@@ -1230,155 +1782,323 @@ export class AnimationController {
   }
 
   /**
-   * 6. KING — Sovereign Gravity Decree & Royal Thunderstrike
-   * Marches forward with golden sovereign aura, summons jagged branching lightning
-   * bolts straight from the heavens to electrify & shatter the victim, then plants down with a gong!
+   * DUEL 5: ROOK × KNIGHT — Iron Portcullis Trap
+   * The Knight rears up to vault away, but a heavy spiked iron castle portcullis
+   * slams straight down from above, crushing the Knight before the Rook rolls in!
    */
-  async _captureKing(attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY) {
+  async _duelRookPortcullisKnight({ attacker, victim, victimColor, startPos, victimPos, landingPos }) {
     const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+
+    const gate = createPortcullis();
+    gate.position.set(victimPos.x, 4.8, victimPos.z);
+    gate.rotation.y = yaw;
+    this.board.fxGroup.add(gate);
+
+    soundEngine.playRookCapture('windup');
+    let slammed = false;
+
+    await this._runTask((elapsed) => {
+      // Phase 1: Knight rears in alarm while iron portcullis appears above (0..0.42s)
+      if (elapsed < 0.42) {
+        const t = easeOutCubic(elapsed / 0.42);
+        attacker.rotation.y = yaw;
+        victim.rotation.x = -0.45 * t;
+        gate.position.y = 4.8 - t * 1.4;
+        return false;
+      }
+
+      // Phase 2: Portcullis drops like a guillotine! (0.42..0.64s)
+      if (elapsed < 0.64) {
+        const t = easeInCubic((elapsed - 0.42) / 0.22);
+        gate.position.y = 3.4 * (1 - t) + 0.08;
+        return false;
+      }
+
+      if (!slammed) {
+        slammed = true;
+        soundEngine.playPortcullis();
+        this.board.addScreenShake(0.72);
+        this._spawnFlashLight(victimPos, '#ffaa44', 32, 0.42);
+        this._spawnShockwaveRing(victimPos, '#d87242', 3.0, 0.55, 0.06);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.35, 0)), 38, '#ffba5c');
+        this._spawnDust(victimPos, 20, '#aba293');
+        this._spawnDebris(victimPos, victimColor, 26, null, { speed: 5.0, upSpeed: 5.8 });
+        victim.visible = false;
+      }
+
+      // Phase 3: Portcullis winches back up as Rook rolls onto the square (0.64..1.52s)
+      const t3 = clamp01((elapsed - 0.64) / 0.88);
+      const liftT = easeInCubic(clamp01((t3 - 0.18) / 0.55));
+      gate.position.y = 0.08 + liftT * 5.2;
+      gate.visible = liftT < 0.98;
+
+      const rollT = easeInOutCubic(clamp01((t3 - 0.22) / 0.78));
+      attacker.position.lerpVectors(startPos, landingPos, rollT);
+
+      if (t3 >= 1) {
+        this.board.fxGroup.remove(gate);
+        this._disposeGroup(gate);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * DUEL 6: KNIGHT × QUEEN — Cavalry Sabre Vault
+   * The Queen raises her sword in guard, but the Knight draws a curved cavalry sabre,
+   * vaults right over her blade in a high arc, and delivers a swift downward cleave!
+   */
+  async _duelKnightSabreQueen({ attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
     const flatDir = dir.clone().setY(0).normalize();
-    const decreePos = startPos.clone().addScaledVector(flatDir, 0.35);
+
+    const sabrePivot = new THREE.Group();
+    sabrePivot.position.set(0.32, 0.78, 0.12);
+    sabrePivot.add(createSabre());
+    attacker.add(sabrePivot);
+
+    const qSword = createSword({ length: 1.3, width: 0.085, guardWidth: 0.36, goldHilt: true });
+    qSword.position.set(0.28, 0.88, 0.2);
+    qSword.rotation.x = 0.4;
+    victim.add(qSword);
+    victim.rotation.y = yaw + Math.PI;
+
+    soundEngine.playKnightCapture('windup');
+    let cleaved = false;
+
+    await this._runTask((elapsed) => {
+      // Phase 1: Knight vaults high over the Queen's guard with sabre raised (0..0.68s)
+      if (elapsed < 0.68) {
+        const t = easeInOutCubic(elapsed / 0.68);
+        attacker.rotation.y = yaw;
+        attacker.position.lerpVectors(startPos, landingPos, t);
+        attacker.position.y = BOARD_Y + Math.sin(t * Math.PI) * 3.1;
+        sabrePivot.rotation.x = -0.8 + t * 2.4;
+        return false;
+      }
+
+      if (!cleaved) {
+        cleaved = true;
+        soundEngine.playDecapitate();
+        this.board.addScreenShake(0.55);
+        this._spawnFlashLight(victimPos, '#ffd070', 26, 0.35);
+        this._spawnSteelSlash(victimPos, 0.25, yaw, -0.5, '#fff0cc', 0.32);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 32, '#ffd070');
+        this._spawnCrimsonBurst(victimPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 18);
+        this._spawnDust(victimPos, 14);
+        this._beheadVictim(victim, flatDir);
+      }
+
+      // Phase 2: Decapitated Queen topples; mounted Knight lands & sheathes sabre (0.68..1.40s)
+      const t2 = clamp01((elapsed - 0.68) / 0.72);
+      victim.rotation.z = easeInCubic(clamp01(t2 * 2.0)) * (Math.PI * 0.48);
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t2 - 0.52) / 0.48)));
+      attacker.position.copy(landingPos);
+      attacker.rotation.y = yaw + (origRotY - yaw) * easeInOutCubic(t2);
+      sabrePivot.scale.setScalar(Math.max(0.001, 1 - t2 * 2.0));
+
+      if (t2 >= 1) {
+        attacker.remove(sabrePivot);
+        victim.remove(qSword);
+        this._disposeGroup(sabrePivot);
+        this._disposeGroup(qSword);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * DUEL 7: KING × QUEEN — Shield-Wall Execution
+   * The Queen lunges with her royal blade; the King blocks squarely with a gilded
+   * kite shield (sparks erupt!), bashes her back, and finishes with a Sovereign Claymore cleave!
+   */
+  async _duelKingVsQueen({ attacker, victim, attackerColor, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const guardPos = startPos.clone().lerp(victimPos, 0.45);
+
+    const kShield = createShield({ accentHex: attackerColor === 'w' ? '#1f4e8c' : '#8f1d28', scale: 1.15 });
+    kShield.position.set(-0.34, 0.76, 0.3);
+    const kClaymorePivot = new THREE.Group();
+    kClaymorePivot.position.set(0.36, 0.92, 0.14);
+    kClaymorePivot.add(createSword({ length: 1.58, width: 0.12, guardWidth: 0.48, goldHilt: true }));
+    attacker.add(kShield, kClaymorePivot);
+
+    const qSword = createSword({ length: 1.32, width: 0.088, guardWidth: 0.36, goldHilt: true });
+    qSword.position.set(0.28, 0.88, 0.18);
+    victim.add(qSword);
 
     soundEngine.playKingCapture('windup');
+    let blocked = false;
+    let executed = false;
 
-    // Golden sovereign crown halo around the King
-    const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.65, 0.04, 10, 36),
-      new THREE.MeshBasicMaterial({
-        color: '#ffd866',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    halo.rotation.x = Math.PI / 2;
-    halo.position.y = 0.25;
-    attacker.add(halo);
-
-    // Static charge cage around victim
-    const staticRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.55, 0.03, 8, 28),
-      new THREE.MeshBasicMaterial({
-        color: '#63d8ff',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    staticRing.position.set(victimPos.x, 0.6, victimPos.z);
-    this.board.fxGroup.add(staticRing);
-
-    let activeBolt = null;
-    let boltTimer = 0;
-    let struck = false;
-    let shattered = false;
-
-    const clearBolt = () => {
-      if (activeBolt) {
-        this.board.fxGroup.remove(activeBolt);
-        this._disposeGroup(activeBolt);
-        activeBolt = null;
-      }
-    };
-
-    await this._runTask((elapsed, dt) => {
-      // Phase 1: Sovereign rise & gathering storm (0..0.52s)
+    await this._runTask((elapsed) => {
+      // Phase 1: Queen lunges & strikes King's raised kite shield! (0..0.52s)
       if (elapsed < 0.52) {
         const t = easeInOutCubic(elapsed / 0.52);
-        attacker.position.lerpVectors(startPos, decreePos, t);
-        attacker.position.y = BOARD_Y + t * 0.55;
-        halo.material.opacity = t * 0.92;
-        halo.scale.setScalar(0.6 + t * 0.75);
-        halo.position.y = 0.25 + t * 1.1;
-
-        staticRing.material.opacity = t * 0.85;
-        staticRing.rotation.x += dt * 9;
-        staticRing.rotation.y += dt * 7;
-        victim.position.x = victimPos.x + Math.sin(elapsed * 60) * 0.035 * t;
+        attacker.rotation.y = yaw;
+        victim.rotation.y = yaw + Math.PI;
+        attacker.position.lerpVectors(startPos, guardPos, t);
+        victim.position.lerpVectors(victimPos, guardPos.clone().addScaledVector(flatDir, 0.75), t);
+        qSword.rotation.x = 1.2 * t;
+        kClaymorePivot.rotation.x = -0.65 * t;
         return false;
       }
 
-      // Phase 2: Jagged Lightning Strikes! (0.52..1.18s)
-      if (elapsed < 1.18) {
-        const t = clamp01((elapsed - 0.52) / 0.66);
-        if (!struck) {
-          struck = true;
-          soundEngine.playKingCapture('impact');
-          this.board.addScreenShake(0.65);
-          this._spawnShockwaveRing(victimPos, '#63d8ff', 3.4, 0.62, 0.07);
-          this._spawnShockwaveRing(victimPos, '#ffd866', 2.4, 0.48, 0.11);
-        }
+      if (!blocked) {
+        blocked = true;
+        soundEngine.playShieldBash();
+        this.board.addScreenShake(0.32);
+        const blockPt = guardPos.clone().addScaledVector(flatDir, 0.4).add(new THREE.Vector3(0, 0.8, 0));
+        this._spawnSparks(blockPt, 30, '#ffe082');
+        this._spawnFlashLight(blockPt, '#ffd470', 22, 0.25);
+      }
 
-        // Regenerate jagged branching lightning bolt every 0.09s for crackling strobe effect
-        boltTimer -= dt;
-        if (boltTimer <= 0 && t < 0.78) {
-          boltTimer = 0.095;
-          clearBolt();
-          const skyStart = new THREE.Vector3(
-            victimPos.x + (Math.random() - 0.5) * 1.4,
-            14.5,
-            victimPos.z + (Math.random() - 0.5) * 1.4
-          );
-          activeBolt = this._createLightningBolt(
-            skyStart,
-            victimPos.clone().add(new THREE.Vector3(0, 0.5, 0)),
-            t < 0.4 ? '#7ce8ff' : '#ffe37a',
-            3
-          );
-          this.board.fxGroup.add(activeBolt);
-          this._spawnFlashLight(victimPos, '#7be8ff', 50, 0.14);
-        }
-
-        staticRing.rotation.x += dt * 16;
-        staticRing.rotation.z += dt * 14;
-        victim.position.x = victimPos.x + (Math.random() - 0.5) * 0.16;
-        victim.position.z = victimPos.z + (Math.random() - 0.5) * 0.16;
-
-        if (!shattered && t > 0.52) {
-          shattered = true;
-          clearBolt();
-          victim.visible = false;
-          staticRing.visible = false;
-          this.board.addScreenShake(0.45);
-          this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.6, 0)), 48, '#7ce8ff', {
-            speedMin: 2.5,
-            speedMax: 7.5,
-            upBias: 3.8,
-            size: 0.09,
-          });
-          this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.6, 0)), 24, '#ffd966', {
-            speedMin: 2.0,
-            speedMax: 5.5,
-            upBias: 3.0,
-            size: 0.08,
-          });
-          this._spawnDebris(victimPos, victimColor, 26, null, {
-            speed: 5.0,
-            upSpeed: 6.2,
-            accentGlow: '#4dc9ff',
-            chunkScale: 1.0,
-          });
-        }
+      // Phase 2: Queen recoils back; King brings Claymore crashing down! (0.52..0.98s)
+      if (elapsed < 0.98) {
+        const t = clamp01((elapsed - 0.52) / 0.46);
+        victim.position.lerpVectors(guardPos.clone().addScaledVector(flatDir, 0.75), victimPos, easeOutCubic(t));
+        victim.rotation.x = -0.25 * Math.sin(t * Math.PI);
+        kClaymorePivot.rotation.x = -0.65 + easeInCubic(t) * 2.3;
         return false;
       }
 
-      // Phase 3: King marches onto conquered square & plants with golden stomp (1.18..1.80s)
-      clearBolt();
-      const t3 = clamp01((elapsed - 1.18) / 0.62);
+      if (!executed) {
+        executed = true;
+        soundEngine.playKingCapture('impact');
+        this.board.addScreenShake(0.68);
+        this._spawnFlashLight(victimPos, '#ffd573', 28, 0.4);
+        this._spawnSteelSlash(victimPos, 0.2, yaw, -0.35, '#ffe7a3', 0.34);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.85, 0)), 36, '#ffd670');
+        this._spawnCrimsonBurst(victimPos.clone().add(new THREE.Vector3(0, 0.85, 0)), 22);
+        this._spawnDust(victimPos, 16);
+        this._beheadVictim(victim, flatDir);
+      }
+
+      // Phase 3: Topple Queen & King claims square (0.98..1.68s)
+      const t3 = clamp01((elapsed - 0.98) / 0.7);
+      victim.rotation.z = easeInCubic(clamp01(t3 * 2.0)) * (Math.PI * 0.48);
+      victim.scale.setScalar(Math.max(0.01, 1 - Math.max(0, (t3 - 0.55) / 0.45)));
       const e3 = easeInOutCubic(t3);
-      attacker.position.lerpVectors(decreePos, landingPos, e3);
-      attacker.position.y = BOARD_Y + Math.max(0, (1 - t3 * 1.4)) * 0.55;
-      halo.material.opacity = (1 - t3) * 0.9;
-      halo.scale.setScalar(1.35 - t3 * 0.6);
+      attacker.position.lerpVectors(guardPos, landingPos, e3);
+      attacker.rotation.y = yaw + (origRotY - yaw) * e3;
+      kShield.scale.setScalar(Math.max(0.001, 1 - t3 * 1.9));
+      kClaymorePivot.scale.setScalar(Math.max(0.001, 1 - t3 * 1.9));
 
       if (t3 >= 1) {
-        attacker.remove(halo);
-        halo.geometry.dispose();
-        halo.material.dispose();
-        this.board.fxGroup.remove(staticRing);
-        staticRing.geometry.dispose();
-        staticRing.material.dispose();
-        this._spawnShockwaveRing(landingPos, '#ffd866', 1.8, 0.45, 0.05);
+        attacker.remove(kShield, kClaymorePivot);
+        victim.remove(qSword);
+        this._disposeGroup(kShield);
+        this._disposeGroup(kClaymorePivot);
+        this._disposeGroup(qSword);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * DUEL 8: BISHOP × ROOK — Greek Fire Breach
+   * Against the armored stone tower, the Bishop hurls a burning clay Greek Fire flask
+   * that cracks the Rook's masonry in roaring embers, then smashes through with his war mace!
+   */
+  async _duelBishopFireRook({ attacker, victim, victimColor, startPos, victimPos, landingPos, origRotY }) {
+    const dir = new THREE.Vector3().subVectors(victimPos, startPos);
+    const yaw = Math.atan2(dir.x, dir.z);
+    const flatDir = dir.clone().setY(0).normalize();
+    const throwPos = startPos.clone().lerp(victimPos, 0.35);
+
+    const flask = createFireFlask();
+    flask.visible = false;
+    this.board.fxGroup.add(flask);
+
+    const macePivot = new THREE.Group();
+    macePivot.position.set(0.32, 0.85, 0.12);
+    macePivot.add(createWarMace());
+    macePivot.scale.setScalar(0.01);
+    attacker.add(macePivot);
+
+    soundEngine.playBishopCapture('windup');
+    let thrown = false;
+    let flaskBurst = false;
+    let smashed = false;
+
+    const flaskOrigin = throwPos.clone().add(new THREE.Vector3(0, 1.15, 0));
+    const flaskTarget = victimPos.clone().add(new THREE.Vector3(0, 0.65, 0));
+
+    await this._runTask((elapsed, dt) => {
+      // Phase 1: Bishop glides forward & hurls burning Greek Fire flask (0..0.72s)
+      if (elapsed < 0.72) {
+        const t = clamp01(elapsed / 0.72);
+        attacker.rotation.y = yaw;
+        attacker.position.lerpVectors(startPos, throwPos, easeOutCubic(clamp01(t * 2)));
+        if (t > 0.25) {
+          if (!thrown) {
+            thrown = true;
+            flask.visible = true;
+          }
+          const ft = (t - 0.25) / 0.75;
+          flask.position.lerpVectors(flaskOrigin, flaskTarget, ft);
+          flask.position.y += Math.sin(ft * Math.PI) * 1.9;
+          flask.rotation.x += dt * 10;
+        }
+        return false;
+      }
+
+      if (!flaskBurst) {
+        flaskBurst = true;
+        flask.visible = false;
+        soundEngine.playRookCapture('impact');
+        this.board.addScreenShake(0.4);
+        this._spawnFlashLight(victimPos, '#ff6e24', 36, 0.5);
+        this._spawnSparks(flaskTarget, 38, '#ff7b29');
+        this._spawnDust(victimPos, 14, '#7a7268');
+      }
+
+      // Phase 2: Bishop rushes into the burning breach & smashes the cracked Rook! (0.72..1.32s)
+      if (elapsed < 1.32) {
+        const t = clamp01((elapsed - 0.72) / 0.6);
+        const strikePos = victimPos.clone().addScaledVector(flatDir, -0.88);
+        attacker.position.lerpVectors(throwPos, strikePos, easeInOutCubic(t));
+        macePivot.scale.setScalar(easeOutCubic(clamp01(t * 2.2)));
+        if (t < 0.6) {
+          macePivot.rotation.x = -0.9 * (t / 0.6);
+        } else {
+          macePivot.rotation.x = -0.9 + easeInCubic((t - 0.6) / 0.4) * 2.5;
+        }
+        victim.position.x = victimPos.x + Math.sin(elapsed * 48) * 0.04;
+        return false;
+      }
+
+      if (!smashed) {
+        smashed = true;
+        soundEngine.playBishopCapture('impact');
+        this.board.addScreenShake(0.62);
+        this._spawnFlashLight(victimPos, '#ff9838', 36, 0.45);
+        this._spawnShockwaveRing(victimPos, '#f07c38', 3.0, 0.55, 0.06);
+        this._spawnSparks(victimPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 38, '#ffae42');
+        this._spawnDust(victimPos, 18);
+        this._spawnDebris(victimPos, victimColor, 28, flatDir, { speed: 5.2, upSpeed: 6.0, chunkScale: 1.1 });
+        victim.visible = false;
+      }
+
+      // Phase 3: Step onto conquered square (1.32..1.80s)
+      const t3 = clamp01((elapsed - 1.32) / 0.48);
+      const strikePos = victimPos.clone().addScaledVector(flatDir, -0.88);
+      attacker.position.lerpVectors(strikePos, landingPos, easeInOutCubic(t3));
+      attacker.rotation.y = yaw + (origRotY - yaw) * easeInOutCubic(t3);
+      macePivot.scale.setScalar(Math.max(0.001, 1 - t3 * 2.0));
+
+      if (t3 >= 1) {
+        attacker.remove(macePivot);
+        this.board.fxGroup.remove(flask);
+        this._disposeGroup(macePivot);
+        this._disposeGroup(flask);
         return true;
       }
       return false;

@@ -14,50 +14,130 @@ function createLatheFromPoints(points, segments = SEGMENTS) {
   return geo;
 }
 
+/** Generate natural turned-wood grain texture for hand-carved medieval chess pieces */
+function createCarvedWoodTexture(baseHex, darkGrainHex, lightGrainHex, seed = 1) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  let s = seed * 4219;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  // Vertical turned-wood grain streaks
+  for (let i = 0; i < 84; i++) {
+    const xBase = (i / 84) * 256 + (rand() - 0.5) * 4;
+    const amp = 1.2 + rand() * 3.8;
+    const freq = 0.015 + rand() * 0.025;
+    const phase = rand() * Math.PI * 2;
+    ctx.strokeStyle = i % 3 === 0 ? lightGrainHex : darkGrainHex;
+    ctx.globalAlpha = 0.18 + rand() * 0.28;
+    ctx.lineWidth = 0.8 + rand() * 1.8;
+    ctx.beginPath();
+    for (let y = 0; y <= 256; y += 16) {
+      const x = xBase + Math.sin(y * freq + phase) * amp;
+      if (y === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // Subtle lathe turning rings
+  for (let j = 0; j < 18; j++) {
+    const y = rand() * 256;
+    ctx.strokeStyle = darkGrainHex;
+    ctx.globalAlpha = 0.09;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+
+  ctx.globalAlpha = 1;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 export function createPieceMaterials() {
-  const whiteBody = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#f4ecdc'),
-    roughness: 0.22,
-    metalness: 0.06,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.18,
+  const lightWoodTex = createCarvedWoodTexture('#dfc192', '#a87d47', '#f0dbb6', 17);
+  const darkWoodTex = createCarvedWoodTexture('#3a2315', '#1b0d06', '#5c3a24', 53);
+
+  // Hand-carved aged boxwood (White pieces)
+  const whiteBody = new THREE.MeshStandardMaterial({
+    map: lightWoodTex,
+    roughness: 0.56,
+    metalness: 0.03,
   });
 
+  // Antique brushed brass trim for White pieces
   const whiteAccent = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#e0b956'),
-    roughness: 0.26,
-    metalness: 0.88,
+    color: new THREE.Color('#c89c48'),
+    roughness: 0.38,
+    metalness: 0.78,
   });
 
-  const blackBody = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#222630'),
-    roughness: 0.2,
-    metalness: 0.18,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.15,
+  // Hand-carved smoked walnut / stained dark oak (Black pieces)
+  const blackBody = new THREE.MeshStandardMaterial({
+    map: darkWoodTex,
+    roughness: 0.58,
+    metalness: 0.04,
   });
 
+  // Hammered antique bronze trim for Black pieces
   const blackAccent = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#d27948'),
-    roughness: 0.28,
-    metalness: 0.86,
+    color: new THREE.Color('#b57242'),
+    roughness: 0.42,
+    metalness: 0.76,
   });
 
   const feltWhite = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#1d4b3a'),
+    color: new THREE.Color('#274734'),
     roughness: 0.95,
     metalness: 0.0,
   });
 
   const feltBlack = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#5a1d26'),
+    color: new THREE.Color('#5a1d22'),
     roughness: 0.95,
     metalness: 0.0,
   });
 
+  const armorSteel = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#b7bec7'),
+    roughness: 0.36,
+    metalness: 0.82,
+  });
+
+  const armorDarkSteel = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#3d3834'),
+    roughness: 0.44,
+    metalness: 0.78,
+  });
+
+  const plumeWhite = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#9e1f26'),
+    roughness: 0.7,
+    metalness: 0.06,
+  });
+
+  const plumeBlack = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#c9973e'),
+    roughness: 0.62,
+    metalness: 0.16,
+  });
+
   return {
-    w: { body: whiteBody, accent: whiteAccent, felt: feltWhite },
-    b: { body: blackBody, accent: blackAccent, felt: feltBlack },
+    w: { body: whiteBody, accent: whiteAccent, felt: feltWhite, armor: armorSteel, plume: plumeWhite },
+    b: { body: blackBody, accent: blackAccent, felt: feltBlack, armor: armorDarkSteel, plume: plumeBlack },
   };
 }
 
@@ -274,10 +354,13 @@ export function buildPieceMesh(type, color, materials) {
     body.receiveShadow = true;
     group.add(body);
 
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 0.88;
     const head = new THREE.Mesh(g.head, mat.body);
-    head.position.y = 0.88;
     head.castShadow = true;
-    group.add(head);
+    headGroup.add(head);
+    group.add(headGroup);
+    group.userData.headGroup = headGroup;
 
     const collar = new THREE.Mesh(g.collar, mat.accent);
     collar.rotation.x = Math.PI / 2;
@@ -295,15 +378,19 @@ export function buildPieceMesh(type, color, materials) {
     body.receiveShadow = true;
     group.add(body);
 
-    // 6 castle battlements
+    // 6 castle battlements (detachable crown top)
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 1.07;
     for (let i = 0; i < 6; i++) {
       const angle = (i / 6) * Math.PI * 2;
       const m = new THREE.Mesh(g.merlon, mat.body);
-      m.position.set(Math.cos(angle) * 0.245, 1.07, Math.sin(angle) * 0.245);
+      m.position.set(Math.cos(angle) * 0.245, 0, Math.sin(angle) * 0.245);
       m.rotation.y = -angle;
       m.castShadow = true;
-      group.add(m);
+      headGroup.add(m);
     }
+    group.add(headGroup);
+    group.userData.headGroup = headGroup;
 
     const collar = new THREE.Mesh(g.collar, mat.accent);
     collar.rotation.x = Math.PI / 2;
@@ -321,23 +408,83 @@ export function buildPieceMesh(type, color, materials) {
     ped.receiveShadow = true;
     group.add(ped);
 
+    // Warhorse torso & saddlecloth on pedestal
+    const saddleBody = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.44), mat.body);
+    saddleBody.position.set(0, 0.48, -0.06);
+    saddleBody.castShadow = true;
+    group.add(saddleBody);
+
+    const saddleCloth = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.16, 0.24), mat.plume);
+    saddleCloth.position.set(0, 0.51, -0.1);
+    group.add(saddleCloth);
+
+    // Detachable Horse Head Group (can be sliced clean off in medieval duels!)
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.54, 0.08);
+
     const head = new THREE.Mesh(g.horseHead, mat.body);
+    head.position.set(0, -0.54, -0.08);
     head.castShadow = true;
     head.receiveShadow = true;
-    group.add(head);
+    headGroup.add(head);
 
-    // Metallic mane accent & glowing eyes
+    // Metallic mane & eyes
     const mane = new THREE.Mesh(g.mane, mat.accent);
-    mane.position.set(0, 0.80, -0.17);
+    mane.position.set(0, 0.26, -0.25);
     mane.rotation.x = 0.22;
-    group.add(mane);
+    headGroup.add(mane);
 
     const eyeL = new THREE.Mesh(g.eye, mat.accent);
-    eyeL.position.set(0.135, 0.94, 0.08);
-    group.add(eyeL);
+    eyeL.position.set(0.135, 0.40, 0.0);
+    headGroup.add(eyeL);
     const eyeR = new THREE.Mesh(g.eye, mat.accent);
-    eyeR.position.set(-0.135, 0.94, 0.08);
-    group.add(eyeR);
+    eyeR.position.set(-0.135, 0.40, 0.0);
+    headGroup.add(eyeR);
+
+    group.add(headGroup);
+    group.userData.headGroup = headGroup;
+
+    // Armored Medieval Knight Rider mounted on the warhorse's back!
+    const riderGroup = new THREE.Group();
+    riderGroup.position.set(0, 0.62, -0.14);
+
+    // Steel breastplate torso
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.34, 10), mat.armor);
+    torso.position.y = 0.18;
+    torso.castShadow = true;
+    riderGroup.add(torso);
+
+    // Pauldrons (armored shoulders)
+    const pauldronGeo = new THREE.SphereGeometry(0.075, 10, 8);
+    const pL = new THREE.Mesh(pauldronGeo, mat.armor);
+    pL.position.set(-0.14, 0.31, 0);
+    const pR = new THREE.Mesh(pauldronGeo, mat.armor);
+    pR.position.set(0.14, 0.31, 0);
+    riderGroup.add(pL, pR);
+
+    // Heraldic flowing cloak behind rider
+    const cloak = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.34, 0.03), mat.plume);
+    cloak.position.set(0, 0.16, -0.13);
+    cloak.rotation.x = 0.28;
+    riderGroup.add(cloak);
+
+    // Medieval Great-Helm with brass cross-visor & crest plume
+    const helm = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.2, 10), mat.armor);
+    helm.position.y = 0.45;
+    helm.castShadow = true;
+    riderGroup.add(helm);
+
+    const visorBand = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.04), mat.accent);
+    visorBand.position.set(0, 0.46, 0.085);
+    riderGroup.add(visorBand);
+
+    const plume = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.22, 6), mat.plume);
+    plume.position.set(0, 0.58, -0.05);
+    plume.rotation.x = -0.55;
+    riderGroup.add(plume);
+
+    group.add(riderGroup);
+    group.userData.riderGroup = riderGroup;
 
     const collar = new THREE.Mesh(g.collar, mat.accent);
     collar.rotation.x = Math.PI / 2;
@@ -360,20 +507,23 @@ export function buildPieceMesh(type, color, materials) {
     body.receiveShadow = true;
     group.add(body);
 
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 1.2;
     const finial = new THREE.Mesh(g.finial, mat.accent);
-    finial.position.y = 1.38;
+    finial.position.y = 0.18;
     finial.castShadow = true;
-    group.add(finial);
+    headGroup.add(finial);
+    const miterBand = new THREE.Mesh(g.miterBand, mat.accent);
+    miterBand.rotation.x = Math.PI / 2 + 0.35;
+    miterBand.position.y = -0.13;
+    headGroup.add(miterBand);
+    group.add(headGroup);
+    group.userData.headGroup = headGroup;
 
     const collar = new THREE.Mesh(g.collar, mat.accent);
     collar.rotation.x = Math.PI / 2;
     collar.position.y = 0.81;
     group.add(collar);
-
-    const miterBand = new THREE.Mesh(g.miterBand, mat.accent);
-    miterBand.rotation.x = Math.PI / 2 + 0.35;
-    miterBand.position.y = 1.07;
-    group.add(miterBand);
 
     const baseRing = new THREE.Mesh(g.baseRing, mat.accent);
     baseRing.rotation.x = Math.PI / 2;
@@ -386,34 +536,38 @@ export function buildPieceMesh(type, color, materials) {
     body.receiveShadow = true;
     group.add(body);
 
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 1.32;
     const orb = new THREE.Mesh(g.crownOrb, mat.accent);
-    orb.position.y = 1.46;
+    orb.position.y = 0.14;
     orb.castShadow = true;
-    group.add(orb);
+    headGroup.add(orb);
 
     // 8 royal crown spikes + pearls
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const sp = new THREE.Mesh(g.spike, mat.accent);
-      sp.position.set(Math.cos(a) * 0.23, 1.34, Math.sin(a) * 0.23);
+      sp.position.set(Math.cos(a) * 0.23, 0.02, Math.sin(a) * 0.23);
       sp.rotation.z = -Math.cos(a) * 0.22;
       sp.rotation.x = Math.sin(a) * 0.22;
-      group.add(sp);
+      headGroup.add(sp);
 
       const p = new THREE.Mesh(g.pearl, mat.body);
-      p.position.set(Math.cos(a) * 0.25, 1.42, Math.sin(a) * 0.25);
-      group.add(p);
+      p.position.set(Math.cos(a) * 0.25, 0.1, Math.sin(a) * 0.25);
+      headGroup.add(p);
     }
+
+    const crownRing = new THREE.Mesh(g.crownRing, mat.accent);
+    crownRing.rotation.x = Math.PI / 2;
+    crownRing.position.y = -0.07;
+    headGroup.add(crownRing);
+    group.add(headGroup);
+    group.userData.headGroup = headGroup;
 
     const collar = new THREE.Mesh(g.collar, mat.accent);
     collar.rotation.x = Math.PI / 2;
     collar.position.y = 0.94;
     group.add(collar);
-
-    const crownRing = new THREE.Mesh(g.crownRing, mat.accent);
-    crownRing.rotation.x = Math.PI / 2;
-    crownRing.position.y = 1.25;
-    group.add(crownRing);
 
     const baseRing = new THREE.Mesh(g.baseRing, mat.accent);
     baseRing.rotation.x = Math.PI / 2;
@@ -426,25 +580,29 @@ export function buildPieceMesh(type, color, materials) {
     body.receiveShadow = true;
     group.add(body);
 
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 1.48;
     const cv = new THREE.Mesh(g.crossVert, mat.accent);
-    cv.position.y = 1.63;
+    cv.position.y = 0.15;
     cv.castShadow = true;
-    group.add(cv);
+    headGroup.add(cv);
 
     const ch = new THREE.Mesh(g.crossHoriz, mat.accent);
-    ch.position.y = 1.67;
+    ch.position.y = 0.19;
     ch.castShadow = true;
-    group.add(ch);
+    headGroup.add(ch);
+
+    const crownRing = new THREE.Mesh(g.crownRing, mat.accent);
+    crownRing.rotation.x = Math.PI / 2;
+    crownRing.position.y = -0.11;
+    headGroup.add(crownRing);
+    group.add(headGroup);
+    group.userData.headGroup = headGroup;
 
     const collar = new THREE.Mesh(g.collar, mat.accent);
     collar.rotation.x = Math.PI / 2;
     collar.position.y = 1.03;
     group.add(collar);
-
-    const crownRing = new THREE.Mesh(g.crownRing, mat.accent);
-    crownRing.rotation.x = Math.PI / 2;
-    crownRing.position.y = 1.37;
-    group.add(crownRing);
 
     const baseRing = new THREE.Mesh(g.baseRing, mat.accent);
     baseRing.rotation.x = Math.PI / 2;
